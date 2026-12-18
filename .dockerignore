@@ -1,0 +1,23 @@
+# Keep build contexts small and keep restricted / host-side code out of every image.
+.git
+.venv
+venv
+__pycache__
+*.pyc
+*.db
+.env
+data/
+experiments/
+chaos/
+executor/
+monitor/
+agents/
+orchestrator/
+approval_service/
+sentinel_database/
+dashboard/
+runbooks/
+llm/
+baseline/
+reports/
+tests/

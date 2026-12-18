@@ -1,0 +1,8 @@
+# Runtime packages baked into the banking-api image.
+# Member 3 created this as a starting point - MEMBER 2: please confirm/edit to match banking/.
+fastapi>=0.110
+uvicorn[standard]>=0.29
+sqlalchemy>=2.0
+psycopg2-binary>=2.9
+redis>=5.0
+pydantic>=2.0
