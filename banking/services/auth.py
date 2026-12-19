@@ -12,7 +12,7 @@ from banking.models import User
 from banking.services.security import verify_password
 
 # Dev default only. A real value comes from the JWT_SECRET environment variable.
-SECRET_KEY = os.getenv("JWT_SECRET", "dev-only-secret-change-me")
+SECRET_KEY = os.getenv("JWT_SECRET", "dev-only-secret-change-me-use-env-var")
 ALGORITHM = "HS256"
 TOKEN_MINUTES = 60
 
