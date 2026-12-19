@@ -13,12 +13,12 @@ from banking.services.security import hash_password
 
 
 @pytest.fixture
-def api():
+def session_factory():
     engine = create_engine(
         "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
     )
     Base.metadata.create_all(engine)
-    Session = sessionmaker(bind=engine)
+    Session = sessionmaker(bind=engine, expire_on_commit=False)
 
     with Session() as db:
         for username, name, number, balance in [
@@ -30,9 +30,13 @@ def api():
             db.flush()
             db.add(Account(user_id=user.id, account_number=number, balance=Decimal(balance)))
         db.commit()
+    return Session
 
+
+@pytest.fixture
+def api(session_factory):
     def override_get_db():
-        db = Session()
+        db = session_factory()
         try:
             yield db
         finally:
