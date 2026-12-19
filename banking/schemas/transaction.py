@@ -1,6 +1,7 @@
 import uuid
 from datetime import datetime
 from decimal import Decimal
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -17,6 +18,17 @@ class TransactionOut(BaseModel):
     id: uuid.UUID
     sender_account_id: uuid.UUID
     receiver_account_id: uuid.UUID
+    amount: Decimal
+    status: str
+    failure_reason: str | None
+    created_at: datetime
+    processed_at: datetime | None
+
+class TransactionHistoryItem(BaseModel):
+    id: uuid.UUID
+    direction: Literal["sent", "received"]
+    sender_account_number: str
+    receiver_account_number: str
     amount: Decimal
     status: str
     failure_reason: str | None
