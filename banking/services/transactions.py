@@ -122,3 +122,21 @@ def process_transfer(db: Session, transaction_id: uuid.UUID) -> Transaction | No
     except Exception:
         db.rollback()
         raise
+
+def mark_transfer_failed(db: Session, transaction_id: uuid.UUID, reason: str) -> Transaction | None:
+    """Mark a still-PENDING transfer as FAILED. No money moves."""
+    try:
+        txn = db.execute(
+            select(Transaction).where(Transaction.id == transaction_id).with_for_update()
+        ).scalar_one_or_none()
+        if txn is None or txn.status != TransactionStatus.PENDING.value:
+            db.rollback()
+            return txn
+        txn.status = TransactionStatus.FAILED.value
+        txn.failure_reason = reason
+        txn.processed_at = utc_now()
+        db.commit()
+        return txn
+    except Exception:
+        db.rollback()
+        raise
