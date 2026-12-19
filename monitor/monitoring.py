@@ -1,9 +1,12 @@
-"""Monitoring interface (Member 3) - STEP 1: MOCK VERSION.
+"""Monitoring interface (Member 3).
 
-Purpose: let Member 1 (Supervisor) and Member 4 (Diagnoser tools) build against
-the final function names and return shapes before the real Docker-backed
-implementation exists. In later steps the bodies are replaced with real Docker /
-health-check calls; the signatures and return shapes stay the same.
+Two modes, chosen by the MONITOR_MODE setting (environment or repo-root .env):
+  mock  (default)  deterministic fake data, so Members 1 and 4 can build and test
+                   without Docker. Same function names and return shapes as real.
+  real             real Docker / behaviour checks.  MONITOR_MODE=real
+
+Step 3 makes get_service_status, run_health_check and check_all_services real.
+get_service_logs, fetch_metrics and inspect_container stay mock until Step 4/8.
 
 Rules from the project document:
   * These are read-only monitoring functions, never Executor actions.
@@ -19,7 +22,12 @@ from datetime import datetime, timezone
 # Member 1 has pushed contracts/ to develop.
 SERVICES = ("banking-api", "postgres", "redis", "payment-worker")
 
-MOCK_MODE = True
+from monitor import env  # loads the repo-root .env
+
+
+def is_real_mode() -> bool:
+    return (env.get("MONITOR_MODE", "mock") or "mock").strip().lower() == "real"
+
 
 _DEFAULT_STATE = {
     "banking-api": "running",
@@ -61,6 +69,14 @@ def reset_mock_state() -> None:
 # ---- shared interface contracts ----
 def get_service_status() -> dict:
     """Status of every service. Used by Members 1 and 4."""
+    if is_real_mode():
+        from monitor.docker_reader import get_container_info
+
+        real = {}
+        for s in SERVICES:
+            info = get_container_info(s)
+            real[s] = {"status": info["status"], "running": info["status"] == "running"}
+        return {"ok": True, "services": real, "checked_at": utc_now_iso()}
     services = {
         s: {"status": _mock_state[s], "running": _mock_state[s] == "running"}
         for s in SERVICES
@@ -116,6 +132,10 @@ def run_health_check(service: str) -> dict:
     err = _check_service(service)
     if err:
         return err
+    if is_real_mode():
+        from monitor import health_checks
+
+        return health_checks.run_health_check(service)
     state = _mock_state[service]
     return {
         "service": service,
@@ -127,6 +147,10 @@ def run_health_check(service: str) -> dict:
 
 def check_all_services() -> dict:
     """Health of all four services. Used by Members 1 and 2."""
+    if is_real_mode():
+        from monitor import health_checks
+
+        return health_checks.check_all_services()
     results = {s: run_health_check(s) for s in SERVICES}
     return {
         "ok": True,

@@ -4,7 +4,8 @@ from monitor import monitoring as m
 
 
 @pytest.fixture(autouse=True)
-def _reset():
+def _reset(monkeypatch):
+    monkeypatch.setenv("MONITOR_MODE", "mock")  # these tests are about the mock only
     m.reset_mock_state()
     yield
     m.reset_mock_state()
