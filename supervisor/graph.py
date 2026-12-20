@@ -1,12 +1,26 @@
-
 from langgraph.graph import StateGraph, START, END
 
 from supervisor.state import SupervisorState
+from supervisor.approval_service import approval_service
 from supervisor.nodes import (
     check_policy,
     route_after_policy,
     request_approval,
 )
+
+
+def create_and_store_approval(state: SupervisorState) -> dict:
+    """
+    Create an approval request and store it in the approval service.
+    """
+    result = request_approval(state)
+
+    approval = result.get("approval")
+
+    if approval is not None:
+        approval_service.create(approval)
+
+    return result
 
 
 def build_supervisor_graph():
@@ -18,7 +32,10 @@ def build_supervisor_graph():
 
     # Register workflow nodes.
     builder.add_node("policy_check", check_policy)
-    builder.add_node("request_approval", request_approval)
+    builder.add_node(
+        "request_approval",
+        create_and_store_approval,
+    )
 
     # Starting point.
     builder.add_edge(START, "policy_check")
@@ -34,7 +51,7 @@ def build_supervisor_graph():
         },
     )
 
-    # End after preparing the approval request.
+    # End after storing the approval request.
     builder.add_edge("request_approval", END)
 
     return builder.compile()
