@@ -11,7 +11,8 @@ deterministic health checks - never here and never by an AI agent.
 
 Order of checks (each can refuse; nothing before the last step has any side effect):
   1 incident id is a UUID            2 action + target allowed by contracts/policy.py (default deny)
-  3 parameters valid                 4 action is implemented
+  3 parameters valid                 4 action is implemented + prechecks (e.g. config allowlist,
+                                       known-good image exists) - BEFORE any approval is touched
   5 take the lock (one action on Docker at a time)
   6 if the policy requires approval: get_approval -> verify incident/status/action/target/
     exact parameters/not consumed/risk -> consume_approval IMMEDIATELY before acting
@@ -31,7 +32,9 @@ from uuid import UUID
 
 from contracts.enums import ApprovalDecision, RecoveryAction, ServiceName
 from contracts.schemas import ExecutorResult
-from executor.action_registry import HANDLERS, DockerOps
+from executor.action_registry import HANDLERS, PRECHECKS, DockerOps, Ops
+from executor.compose_ops import ComposeOps
+from executor.config_service import ConfigService
 from executor.permissions import ExecutorError, approval_required, authorize, validate_parameters
 
 try:                                    # cross-process lock; optional (pip install filelock)
@@ -70,14 +73,17 @@ class Member4ApprovalGateway:
     def get_approval(self, approval_id: str):
         return self._db().get_approval(approval_id)
 
-    def consume_approval(self, approval_id, incident_id, action, target, parameters) -> bool:
-        return bool(self._db().consume_approval(approval_id, incident_id, action, target, parameters))
+    def consume_approval(self, approval_id, incident_id, action, target, parameters):
+        # Returned RAW on purpose: Member 4's functions return {"ok": False, ...} on errors instead
+        # of raising, and such a dict is truthy. The Executor accepts only a literal True.
+        return self._db().consume_approval(approval_id, incident_id, action, target, parameters)
 
 
 class Executor:
     def __init__(self, docker_ops=None, gateway=None, audit_path=DEFAULT_AUDIT_PATH,
-                 lock_path=DEFAULT_LOCK_PATH, lock_timeout: float = 60.0):
-        self.ops = docker_ops or DockerOps()
+                 lock_path=DEFAULT_LOCK_PATH, lock_timeout: float = 60.0,
+                 compose_ops=None, config_service=None):
+        self.ops = Ops(docker_ops or DockerOps(), compose_ops or ComposeOps(), config_service or ConfigService())
         self.gateway = gateway or Member4ApprovalGateway()
         self.audit_path = Path(audit_path)
         self.lock_timeout = lock_timeout
@@ -112,6 +118,9 @@ class Executor:
         handler = HANDLERS.get(act)
         if handler is None:                       # checked BEFORE any approval is consumed
             raise ExecutorError("NOT_IMPLEMENTED", f"{act.value} is not available yet.")
+        precheck = PRECHECKS.get(act)
+        if precheck:
+            precheck(tgt, params, self.ops)       # read-only; refusing here burns no approval
 
         with self._exclusive():
             if approval_required(policy):
@@ -137,6 +146,8 @@ class Executor:
             raise ExecutorError("APPROVAL_SERVICE_UNAVAILABLE", "Approval could not be verified.") from None
         if record is None:
             raise ExecutorError("APPROVAL_NOT_FOUND", "No such approval.")
+        if isinstance(record, dict) and record.get("ok") is False:     # Member 4's error format
+            raise ExecutorError("APPROVAL_SERVICE_UNAVAILABLE", "Approval could not be verified.")
 
         try:
             checks = (
@@ -164,7 +175,7 @@ class Executor:
             raise
         except Exception:
             raise ExecutorError("APPROVAL_SERVICE_UNAVAILABLE", "Approval could not be consumed.") from None
-        if not consumed:
+        if consumed is not True:                  # NOT truthiness: an error dict must never pass
             raise ExecutorError("APPROVAL_CONSUME_FAILED", "Approval could not be consumed; nothing was executed.")
 
     @contextmanager

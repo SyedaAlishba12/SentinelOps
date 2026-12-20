@@ -20,3 +20,17 @@ def get(name: str, default: str | None = None) -> str | None:
 
 def host_port(name: str, default: int) -> int:
     return int(os.environ.get(name, default))
+
+
+def ensure_host_database_url() -> str | None:
+    """Host-side code (Monitor, Executor) that imports Member 2's banking modules needs
+    DATABASE_URL pointing at the PUBLISHED Postgres port on this machine, not the container
+    hostname. Sets it only if not already set; returns the value (or None if .env is incomplete)."""
+    if os.environ.get("DATABASE_URL"):
+        return os.environ["DATABASE_URL"]
+    user, password, db = (os.environ.get(k) for k in ("POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB"))
+    if not (user and password and db):
+        return None
+    url = f"postgresql://{user}:{password}@127.0.0.1:{host_port('POSTGRES_HOST_PORT', 5432)}/{db}"
+    os.environ["DATABASE_URL"] = url
+    return url

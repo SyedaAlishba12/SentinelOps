@@ -172,6 +172,7 @@ def _worker_test_transfer() -> dict | None:
     The transfer must use dedicated test accounts, never change demo balances, and be
     excluded from demo statistics. Returns None while that interface does not exist yet.
     """
+    env.ensure_host_database_url()
     try:
         from banking.services.health_check_transfer import (  # type: ignore
             create_health_check_transfer, get_transfer_status)

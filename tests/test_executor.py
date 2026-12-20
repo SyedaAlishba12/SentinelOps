@@ -269,13 +269,14 @@ def test_default_gateway_fails_closed_when_member4_module_is_missing(tmp_path, m
     monkeypatch.setitem(sys.modules, "sentinel_database", None)       # makes the import fail
     ex = Executor(docker_ops=FakeDocker(Events()), audit_path=tmp_path / "a.jsonl", lock_path=tmp_path / "l")
     assert refused(ex.execute_fix(INCIDENT, "restart_container", "postgres", {}, APPROVAL), "APPROVAL_SERVICE_UNAVAILABLE")
-    assert ex.ops.events == []
+    assert ex.ops.docker.events == []
     # ...but low-risk actions still work without the approval service
     assert ex.execute_fix(INCIDENT, "restart_container", "redis", {})["success"] is True
 
 
-def test_unimplemented_action_does_not_burn_the_approval(env):
+def test_unimplemented_action_does_not_burn_the_approval(env, monkeypatch):
     ex, docker, gateway, events, _ = env
+    monkeypatch.delitem(action_registry.HANDLERS, RecoveryAction.ROLLBACK_DEPLOYMENT)
     gateway.record = approved(action=RecoveryAction.ROLLBACK_DEPLOYMENT, target=ServiceName.BANKING_API, risk="high")
     assert refused(ex.execute_fix(INCIDENT, "rollback_deployment", "banking-api", {}, APPROVAL), "NOT_IMPLEMENTED")
     assert gateway.consumed == [] and events == []
@@ -369,12 +370,15 @@ def test_real_docker_layer_rejects_names_outside_the_four_services():
 def test_executor_source_has_no_shell_volume_or_delete_capability():
     folder = Path(executor_module.__file__).parent
     code = "\n".join(l for p in folder.glob("*.py") for l in p.read_text().splitlines() if not l.strip().startswith("#"))
-    for pattern in (r"subprocess", r"os\.system", r"shell\s*=", r"exec_run", r"\.remove\(", r"\.kill\(",
+    for pattern in (r"os\.system", r"shell\s*=\s*True", r"exec_run", r"\.remove\(", r"\.kill\(",
                     r"prune", r"volumes?\.", r"\bsqlite3\b", r"psycopg"):
         assert not re.search(pattern, code), pattern
+    # a process may be started in exactly ONE file (compose_ops.py), which is tested separately
+    users = [p.name for p in folder.glob("*.py") if re.search(r"^\s*import subprocess", p.read_text(), re.M)]
+    assert users == ["compose_ops.py"]
 
 
 def test_only_the_executor_registry_touches_docker_for_actions():
     folder = Path(executor_module.__file__).parent
-    users = [p.name for p in folder.glob("*.py") if re.search(r"^\s*import docker|from docker", p.read_text(), re.M)]
+    users = sorted(p.name for p in folder.glob("*.py") if re.search(r"^\s*import docker|^\s*from docker", p.read_text(), re.M))
     assert users == ["action_registry.py"]
