@@ -10,6 +10,7 @@ from banking.database import Base, get_db
 from banking.main import app
 from banking.models import Account, User
 from banking.services.security import hash_password
+from banking.services import runtime_settings
 
 
 @pytest.fixture
@@ -43,8 +44,10 @@ def api(session_factory):
             db.close()
 
     app.dependency_overrides[get_db] = override_get_db
+    runtime_settings.configure_session_factory(session_factory)
     yield TestClient(app)
     app.dependency_overrides.clear()
+    runtime_settings.configure_session_factory(None)
 
 
 @pytest.fixture
