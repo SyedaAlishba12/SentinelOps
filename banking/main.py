@@ -4,11 +4,13 @@ from fastapi import FastAPI
 
 from banking.database import create_tables
 from banking.routes import accounts, auth, transactions, transfers
+from banking.services.config import initialize_config
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     create_tables()
+    initialize_config()
     yield
 
 

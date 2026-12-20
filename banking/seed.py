@@ -3,6 +3,7 @@ from decimal import Decimal
 from banking.database import SessionLocal, create_tables
 from banking.models import Account, User
 from banking.services.security import hash_password
+from banking.services.config import initialize_config
 
 DEMO_PASSWORD = "demo1234"  # fake demo users only
 
@@ -17,6 +18,7 @@ SEED = [
 
 def seed() -> None:
     create_tables()
+    initialize_config()
     with SessionLocal() as db:
         for username, full_name, accounts, is_test in SEED:
             if db.query(User).filter_by(username=username).first():
