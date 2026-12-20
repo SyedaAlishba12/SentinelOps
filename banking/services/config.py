@@ -209,6 +209,39 @@ def set_config(key: str, value: Any, source: str = "operator", session_factory=N
         return {"ok": True, "key": key, "changed": True, "version": row.version, "value": row.value}
 
 
+def _check_restore(db: Session, key: str, version: Any):
+    """Shared checks for validating and restoring. Returns (error, rows, clean value)."""
+    spec = SETTINGS.get(key)
+    if spec is None:
+        return _error("UNKNOWN_KEY", f"Unknown setting: {key}"), None, None
+    if not spec.changeable:
+        return _error("NOT_CHANGEABLE", f"{key} cannot be changed"), None, None
+    if isinstance(version, bool) or not isinstance(version, int) or version < 1:
+        return _error("INVALID_VERSION", "Version must be a positive whole number"), None, None
+
+    _ensure_initial(db, spec)
+    rows = _rows(db, key)
+    target = next((r for r in rows if r.version == version), None)
+    if target is None:
+        return _error("VERSION_NOT_FOUND", f"{key} has no version {version}"), None, None
+    clean, problem = validate_value(spec, target.value)
+    if problem:
+        return _error("INVALID_VALUE", problem), None, None
+    return None, rows, clean
+
+
+def validate_config_change(key: str, version: int, session_factory=None) -> dict:
+    """
+    Check that restoring this version of this setting would be allowed.
+
+    Changes nothing. The answer is only {"ok": True} or an error. It never says
+    which version is correct, and it never returns the stored value.
+    """
+    with (session_factory or SessionLocal)() as db:
+        error, _, _ = _check_restore(db, key, version)
+    return error or {"ok": True}
+
+
 def restore_config_version(key: str, version: int, session_factory=None) -> dict:
     """
     Restore an earlier version of an approved setting.
@@ -216,23 +249,10 @@ def restore_config_version(key: str, version: int, session_factory=None) -> dict
     The old value is saved as a NEW version, so history is never overwritten.
     Restricted: called only by the Executor after approval is verified and consumed.
     """
-    spec = SETTINGS.get(key)
-    if spec is None:
-        return _error("UNKNOWN_KEY", f"Unknown setting: {key}")
-    if not spec.changeable:
-        return _error("NOT_CHANGEABLE", f"{key} cannot be changed")
-    if isinstance(version, bool) or not isinstance(version, int) or version < 1:
-        return _error("INVALID_VERSION", "Version must be a positive whole number")
-
     with (session_factory or SessionLocal)() as db:
-        _ensure_initial(db, spec)
-        rows = _rows(db, key)
-        target = next((r for r in rows if r.version == version), None)
-        if target is None:
-            return _error("VERSION_NOT_FOUND", f"{key} has no version {version}")
-        clean, problem = validate_value(spec, target.value)
-        if problem:
-            return _error("INVALID_VALUE", problem)
+        error, rows, clean = _check_restore(db, key, version)
+        if error:
+            return error
         if rows[-1].value == clean:
             return {
                 "ok": True, "key": key, "changed": False,

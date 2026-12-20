@@ -12,6 +12,7 @@ from banking.services.config import (
     inspect_configuration,
     restore_config_version,
     set_config,
+    validate_config_change,
 )
 from banking.services.redaction import redact_text
 
@@ -159,3 +160,27 @@ def test_redact_text_hides_secrets(text, secret):
 
 def test_redact_text_keeps_normal_text():
     assert redact_text("Transfer processed: successful") == "Transfer processed: successful"
+
+def test_validate_returns_only_ok_and_changes_nothing(session_factory):
+    set_config(KEY, 1, session_factory=session_factory)
+    before = inspect_configuration(KEY, session_factory)
+    assert validate_config_change(KEY, 1, session_factory) == {"ok": True}
+    assert validate_config_change(KEY, 2, session_factory) == {"ok": True}  # active and old look the same
+    assert inspect_configuration(KEY, session_factory) == before
+
+
+@pytest.mark.parametrize(
+    "key, version, code",
+    [
+        ("nope", 1, "UNKNOWN_KEY"),
+        ("database_url", 1, "NOT_CHANGEABLE"),
+        (KEY, 99, "VERSION_NOT_FOUND"),
+        (KEY, 0, "INVALID_VERSION"),
+        (KEY, True, "INVALID_VERSION"),
+        (KEY, "1", "INVALID_VERSION"),
+    ],
+)
+def test_validate_errors(session_factory, key, version, code):
+    r = validate_config_change(key, version, session_factory)
+    assert r["ok"] is False and r["error_code"] == code
+    assert "value" not in r
