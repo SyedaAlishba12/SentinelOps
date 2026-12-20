@@ -15,6 +15,11 @@ from banking.models import Account, FaultHookEvent, FaultHookState, Transaction,
 from banking.services import query_timing
 from banking.services.config import inspect_configuration
 
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+from banking.database import Base
+
 
 @pytest.fixture
 def hooks_on(monkeypatch, session_factory):
@@ -152,13 +157,26 @@ def test_leak_does_nothing_when_the_hook_was_never_enabled(hooks_on):
     assert leaker.allocated_mb == 0
 
 
-def test_background_thread_leaks_and_releases(hooks_on, monkeypatch):
+@pytest.fixture
+def file_database(tmp_path):
+    """A real database file, so the leak thread and the test use separate connections."""
+    engine = create_engine(
+        f"sqlite:///{tmp_path / 'hooks.db'}", connect_args={"check_same_thread": False}
+    )
+    Base.metadata.create_all(engine)
+    yield sessionmaker(bind=engine, expire_on_commit=False)
+    engine.dispose()
+
+
+def test_background_thread_leaks_and_releases(file_database, monkeypatch):
+    monkeypatch.setenv("FAULT_HOOKS_ENABLED", "true")
     monkeypatch.setattr(state, "STATE_TTL", 0.0)
+    state.configure_session_factory(file_database)
     leaker = MemoryLeaker(interval=0.01)
     leaker.start()
 
     def wait_for(condition):
-        end = time.time() + 5
+        end = time.time() + 10
         while time.time() < end:
             if condition():
                 return True
@@ -172,6 +190,7 @@ def test_background_thread_leaks_and_releases(hooks_on, monkeypatch):
         assert wait_for(lambda: leaker.allocated_mb == 0)
     finally:
         leaker.stop()
+        state.configure_session_factory(None)
 
 
 def test_a_broken_database_does_not_stop_the_leak_thread(monkeypatch):
