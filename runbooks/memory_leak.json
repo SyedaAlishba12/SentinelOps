@@ -1,0 +1,66 @@
+{
+  "id": "memory_leak",
+  "title": "Steadily growing memory (memory leak)",
+  "root_cause": "MEMORY_LEAK",
+  "description": "A service's memory use keeps growing and is not released, which can end in the container being killed for running out of memory.",
+  "alert_types": [
+    "HIGH_MEMORY"
+  ],
+  "services": [
+    "banking-api",
+    "payment-worker"
+  ],
+  "keywords": [
+    "memory usage growing",
+    "memory keeps increasing",
+    "memory leak",
+    "high memory",
+    "out of memory",
+    "oom killed",
+    "memory climbing steadily",
+    "memory not released",
+    "gradual memory growth",
+    "memory usage high"
+  ],
+  "possible_causes": [
+    "Objects are kept in memory and never released.",
+    "Memory grows with every request or processed transfer."
+  ],
+  "symptoms": [
+    "Memory rises steadily over time instead of levelling off.",
+    "The service may be restarted or killed when memory runs out."
+  ],
+  "evidence_to_inspect": [
+    {
+      "tool": "fetch_metrics",
+      "look_for": "Memory trend rising steadily; a leak climbs gradually while a one-off spike jumps and falls."
+    },
+    {
+      "tool": "inspect_container",
+      "look_for": "Restart count increasing or the container killed for lack of memory."
+    },
+    {
+      "tool": "get_service_logs",
+      "look_for": "Out-of-memory or allocation error messages."
+    }
+  ],
+  "suggested_recovery": {
+    "action": "restart_container",
+    "targets": [
+      "banking-api",
+      "payment-worker"
+    ],
+    "parameters": {},
+    "notes": "Restart only the affected service; this frees memory but does not remove the leak."
+  },
+  "risk": {
+    "level": "low",
+    "approval_required": false,
+    "notes": "Brief interruption. The leak can return, so report it for a human to follow up."
+  },
+  "verification_steps": [
+    "fetch_metrics shows memory back near its normal level.",
+    "Memory stays flat instead of climbing again.",
+    "run_health_check reports healthy."
+  ]
+}

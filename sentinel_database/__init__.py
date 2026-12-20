@@ -18,6 +18,7 @@ from sentinel_database.db import (
     timeout_approval_if_pending,
     update_incident_status,
 )
+from sentinel_database.retrieval import search_past_incidents
 
 __all__ = [
     "configure_database",
@@ -36,6 +37,7 @@ __all__ = [
     "save_escalation",
     "save_incident",
     "save_recovery_log",
+    "search_past_incidents",
     "timeout_approval_if_pending",
     "update_incident_status",
 ]

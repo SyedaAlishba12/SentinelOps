@@ -1,0 +1,69 @@
+{
+  "id": "database_unavailable",
+  "title": "PostgreSQL database unavailable",
+  "root_cause": "DATABASE_UNAVAILABLE",
+  "description": "The PostgreSQL container is stopped or refusing connections, so the banking API and payment worker cannot read or write data.",
+  "alert_types": [
+    "SERVICE_DOWN",
+    "HEALTH_CHECK_FAILING",
+    "ERROR_RATE_HIGH"
+  ],
+  "services": [
+    "postgres"
+  ],
+  "keywords": [
+    "database down",
+    "postgres down",
+    "postgres unavailable",
+    "could not connect to server",
+    "connection refused 5432",
+    "database connection errors",
+    "db unavailable",
+    "postgres container stopped",
+    "transactions failing",
+    "cannot connect to database",
+    "database not responding",
+    "5432"
+  ],
+  "possible_causes": [
+    "The PostgreSQL container stopped or crashed.",
+    "The database refuses connections."
+  ],
+  "symptoms": [
+    "Banking API and payment worker log database connection errors.",
+    "The postgres health check fails.",
+    "Transfers and account requests fail."
+  ],
+  "evidence_to_inspect": [
+    {
+      "tool": "inspect_container",
+      "look_for": "postgres container status exited or not running."
+    },
+    {
+      "tool": "get_service_logs",
+      "look_for": "Connection refused or could not connect messages from the dependent services; fatal or shutdown messages from postgres."
+    },
+    {
+      "tool": "run_health_check",
+      "look_for": "postgres check fails while banking-api and payment-worker containers are still running."
+    }
+  ],
+  "suggested_recovery": {
+    "action": "restart_container",
+    "targets": [
+      "postgres"
+    ],
+    "parameters": {},
+    "notes": "Restarting the database interrupts every banking operation."
+  },
+  "risk": {
+    "level": "high",
+    "approval_required": true,
+    "notes": "High risk: all banking operations stop during the restart. Human approval is required."
+  },
+  "verification_steps": [
+    "run_health_check on postgres reports healthy.",
+    "run_health_check on banking-api and payment-worker report healthy again.",
+    "Database connection errors stop appearing in the logs."
+  ]
+}
