@@ -1,3 +1,4 @@
+import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Depends
@@ -7,6 +8,8 @@ from banking.routes import accounts, auth, transactions, transfers
 from banking.services.config import initialize_config
 from banking.middleware.concurrency import ConcurrencyLimitMiddleware
 from banking.services.runtime_settings import get_cached_setting
+from banking.logging_setup import setup_logging
+from banking.version import get_revision
 
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
@@ -14,14 +17,16 @@ from sqlalchemy.orm import Session
 from banking.fault_hooks.memory_leak import MemoryLeaker
 from banking.services.query_timing import query_scope
 
-
+logger = logging.getLogger("banking-api")
 leaker = MemoryLeaker()
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    setup_logging()
     create_tables()
     initialize_config()
+    logger.info("Banking API started (revision %s)", get_revision())
     leaker.start()
     try:
         yield
@@ -42,7 +47,7 @@ app.include_router(transactions.router)
 
 @app.get("/health")
 def health():
-    return {"status": "ok"}
+        return {"status": "ok", "revision": get_revision()}
 
 @app.get("/health/ready")
 def health_ready(db: Session = Depends(get_db)):

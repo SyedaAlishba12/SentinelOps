@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from banking.database import get_db
 from banking.models import User
 from banking.services.security import verify_password
+from banking.fault_hooks.bad_release import release_expects_tenant_claim
 
 # Dev default only. A real value comes from the JWT_SECRET environment variable.
 SECRET_KEY = os.getenv("JWT_SECRET", "dev-only-secret-change-me-use-env-var")
@@ -46,6 +47,8 @@ def get_current_user(
         user_id = uuid.UUID(payload["sub"])
     except (jwt.PyJWTError, KeyError, ValueError):
         raise unauthorized
+    if release_expects_tenant_claim():
+        tenant_id = payload["tenant_id"]
     user = db.get(User, user_id)
     if user is None:
         raise unauthorized
