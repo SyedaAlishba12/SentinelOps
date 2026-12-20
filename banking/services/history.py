@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session, aliased
 
 from banking.models import Account, Transaction, User
 from banking.schemas.transaction import TransactionHistoryItem
+from banking.services.query_timing import query_scope
 
 
 def _base_query(user: User):
@@ -50,10 +51,18 @@ def list_history(
     offset: int = 0,
 ) -> list[TransactionHistoryItem]:
     query = _base_query(user)
+
     if status is not None:
         query = query.where(Transaction.status == status)
-    query = query.order_by(Transaction.created_at.desc(), Transaction.id.desc())
-    rows = db.execute(query.limit(limit).offset(offset)).all()
+
+    query = query.order_by(
+        Transaction.created_at.desc(),
+        Transaction.id.desc()
+    )
+
+    with query_scope("transaction_history"):
+        rows = db.execute(query.limit(limit).offset(offset)).all()
+
     return [_to_item(row, user) for row in rows]
 
 
