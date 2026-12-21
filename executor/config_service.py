@@ -4,7 +4,7 @@ The Executor is allowed to call Member 2's restricted restore function ONLY thro
 recovery action update_approved_config, and ONLY after: policy check -> parameter validation ->
 allowlist check (this file, before any approval is consumed) -> approval verified and consumed.
 
-Interface needed from Member 2 (module path in CONFIG_MODULE - she must confirm it):
+Interface needed from Member 2 (module path: monitor/env.py CONFIG_MODULE - she must confirm it):
 
     validate_config_change(key: str, version: int) -> dict
         {"ok": True}  if `key` is on her configuration allowlist AND `version` is a restorable
@@ -21,8 +21,7 @@ from __future__ import annotations
 import importlib
 
 from executor.permissions import ExecutorError
-
-CONFIG_MODULE = "banking.services.config_versions"     # TODO(member2): confirm this path
+from monitor.env import CONFIG_MODULE          # single place that names Member 2's module
 
 
 def _ok(result) -> bool:

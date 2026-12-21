@@ -112,3 +112,24 @@ def get_recent_logs(name: str, tail: int = 100) -> list[str]:
         return raw.decode("utf-8", errors="replace").splitlines()
     except Exception:
         return []
+
+
+def read_logs(name: str, tail: int = 100) -> dict:
+    """Raw last log lines for the diagnostic function get_service_logs.
+
+    Returns {"status": "ok"|"not_found"|"docker_unavailable", "lines": [...]}.
+    The lines are UNREDACTED - monitoring.get_service_logs must redact them before anything
+    leaves the Monitor. Read-only (container.logs).
+    """
+    try:
+        import docker
+        from docker.errors import NotFound
+    except ImportError:
+        return {"status": "docker_unavailable", "lines": []}
+    try:
+        raw = docker.from_env(timeout=10).containers.get(name).logs(tail=max(1, int(tail)))
+    except NotFound:
+        return {"status": "not_found", "lines": []}
+    except Exception:
+        return {"status": "docker_unavailable", "lines": []}
+    return {"status": "ok", "lines": raw.decode("utf-8", errors="replace").splitlines()}
