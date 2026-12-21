@@ -1,5 +1,8 @@
-
-from contracts.enums import RecoveryAction, ServiceName
+from contracts.enums import (
+    DiagnosticTool,
+    RecoveryAction,
+    ServiceName,
+)
 
 
 # Single authoritative recovery policy.
@@ -41,12 +44,7 @@ def get_action_policy(
     action: RecoveryAction,
     target: ServiceName,
 ) -> dict | None:
-    """
-    Return the fixed policy for an action and target.
-
-    Return None when the combination is not explicitly allowed.
-    """
-
+    """Return the fixed policy for an action and target."""
     return ACTION_POLICY.get((action, target))
 
 
@@ -54,8 +52,13 @@ def is_action_allowed(
     action: RecoveryAction,
     target: ServiceName,
 ) -> bool:
-    """
-    Check whether an action is explicitly allowed for a target.
-    """
-
+    """Check whether an action is explicitly allowed."""
     return get_action_policy(action, target) is not None
+
+
+# Read-only diagnostic tools available to the Diagnoser.
+# Generated from the shared DiagnosticTool enum.
+
+DIAGNOSTIC_TOOLS = {
+    tool.value for tool in DiagnosticTool
+}
