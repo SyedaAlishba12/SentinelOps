@@ -155,8 +155,9 @@ def test_inspect_container_returns_whitelisted_fields_only(real, monkeypatch):
                         lambda n: full_info(env=[f"POSTGRES_PASSWORD={PW}"], cmd=["--secret", PW], mounts=["/x"]))
     out = m.inspect_container("banking-api")
     assert out["ok"] is True and out["state"] == "running" and out["image"] == "sentinelops/api:1.0.0"
-    assert set(out) <= {"ok", "service", "state", "health", "image", "image_id", "created_at",
+    assert set(out) <= {"ok", "service", "state", "health", "image", "image_id",
                         "started_at", "restart_count", "collected_at"}
+    assert "created_at" not in out          # would reveal a redeploy; recent_deployment is the neutral channel
     assert PW not in dumped(out)
 
 

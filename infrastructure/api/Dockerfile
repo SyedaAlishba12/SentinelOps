@@ -18,6 +18,12 @@ COPY banking/ /app/banking/
 ARG APP_RELEASE=1.0.0
 ENV APP_RELEASE=${APP_RELEASE}
 
+# Release profile baked into the image. "standard" is the known-good build (1.0.0). The second
+# build (1.1.0, see infrastructure/build_release_1_1_0.ps1) is made with a different profile that
+# Member 2's code reads from RELEASE_PROFILE. Neutral names on purpose.
+ARG RELEASE_PROFILE=standard
+ENV RELEASE_PROFILE=${RELEASE_PROFILE}
+
 RUN useradd --create-home appuser
 USER appuser
 

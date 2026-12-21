@@ -37,11 +37,7 @@ from executor.compose_ops import ComposeOps
 from executor.config_service import ConfigService
 from executor.permissions import ExecutorError, approval_required, authorize, validate_parameters
 
-try:                                    # cross-process lock; optional (pip install filelock)
-    from filelock import FileLock, Timeout as FileLockTimeout
-except ImportError:                     # pragma: no cover
-    FileLock = None
-    FileLockTimeout = Exception
+from executor.process_lock import ProcessLock
 
 DEFAULT_AUDIT_PATH = Path("data") / "executor_audit.jsonl"
 DEFAULT_LOCK_PATH = Path("data") / "executor.lock"
@@ -88,9 +84,7 @@ class Executor:
         self.audit_path = Path(audit_path)
         self.lock_timeout = lock_timeout
         self._thread_lock = threading.Lock()
-        self._file_lock = FileLock(str(lock_path)) if FileLock else None
-        if self._file_lock:
-            Path(lock_path).parent.mkdir(parents=True, exist_ok=True)
+        self._file_lock = ProcessLock(lock_path)       # always present: no action runs without the lock
 
     # -- public -------------------------------------------------------
     def execute_fix(self, incident_id: str, action: str, target: str, parameters: dict,
@@ -185,18 +179,13 @@ class Executor:
         if not self._thread_lock.acquire(timeout=self.lock_timeout):
             raise ExecutorError("LOCK_TIMEOUT", "Another recovery action is running; try again.")
         try:
-            if self._file_lock:
-                remaining = max(0.0, self.lock_timeout - (time.monotonic() - started))
-                try:
-                    self._file_lock.acquire(timeout=remaining)
-                except FileLockTimeout:
-                    raise ExecutorError("LOCK_TIMEOUT", "Another recovery action is running; try again.") from None
-                try:
-                    yield
-                finally:
-                    self._file_lock.release()
-            else:
+            remaining = max(0.0, self.lock_timeout - (time.monotonic() - started))
+            if not self._file_lock.acquire(timeout=remaining):
+                raise ExecutorError("LOCK_TIMEOUT", "Another recovery action is running; try again.")
+            try:
                 yield
+            finally:
+                self._file_lock.release()
         finally:
             self._thread_lock.release()
 

@@ -1,6 +1,10 @@
 # Runtime packages baked into the payment-worker image.
-# MEMBER 2: please confirm/edit to match worker/worker.py and banking/services/.
+# The worker imports banking.database / banking.models / banking.services.*, so it needs the
+# same libraries as the API (minus the web server). Checked against Member 2's real imports.
 sqlalchemy>=2.0
 psycopg2-binary>=2.9
-redis>=5.0
 pydantic>=2.0
+fastapi>=0.110
+PyJWT>=2.8
+bcrypt>=4.0
+redis>=5.0

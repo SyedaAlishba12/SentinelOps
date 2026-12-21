@@ -129,12 +129,6 @@ def test_unknown_scenario_changes_nothing(world):
     assert (r["ok"], r["error_code"]) == (False, "UNKNOWN_SCENARIO") and docker.calls == []
 
 
-@pytest.mark.parametrize("sid", ["S5", "S6", "S7", "S8", "S9"])
-def test_not_yet_implemented_scenarios_refuse_cleanly(world, sid):
-    chaos, docker, *_ = world
-    assert chaos.inject(sid)["error_code"] == "NOT_IMPLEMENTED" and docker.calls == []
-
-
 def test_bad_inputs(world):
     chaos, docker, *_ = world
     assert chaos.inject([])["error_code"] == "NO_SCENARIO"

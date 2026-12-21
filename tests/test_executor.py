@@ -319,6 +319,15 @@ def test_actions_never_overlap_on_docker(tmp_path):
     assert docker.max_active == 1 and len(events) == 4
 
 
+def wait_until_inside_action(events, event, seconds=10):
+    """Block until another thread is really inside its Docker action (it holds the lock then).
+    A fixed sleep is not reliable: on a slow or busy PC the thread can take much longer to get there."""
+    deadline = time.monotonic() + seconds
+    while event not in events and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert event in events, "the first executor never started its action"
+
+
 def test_two_executors_in_different_processes_share_the_file_lock(tmp_path):
     events = Events()
     lock = tmp_path / "shared.lock"
@@ -326,7 +335,8 @@ def test_two_executors_in_different_processes_share_the_file_lock(tmp_path):
     a = Executor(docker_ops=docker, gateway=FakeGateway(events), audit_path=tmp_path / "a", lock_path=lock, lock_timeout=5)
     b = Executor(docker_ops=docker, gateway=FakeGateway(events), audit_path=tmp_path / "b", lock_path=lock, lock_timeout=0.1)
     t = threading.Thread(target=a.execute_fix, args=(INCIDENT, "restart_container", "redis", {}))
-    t.start(); time.sleep(0.1)
+    t.start()
+    wait_until_inside_action(events, ("restart", "redis"))
     result = b.execute_fix(INCIDENT, "restart_container", "banking-api", {})
     t.join()
     assert refused(result, "LOCK_TIMEOUT") and events == [("restart", "redis")]
@@ -338,7 +348,8 @@ def test_lock_timeout_does_not_consume_the_approval(tmp_path):
     docker = FakeDocker(events, delay=0.4)
     ex = Executor(docker_ops=docker, gateway=gateway, audit_path=tmp_path / "a", lock_path=tmp_path / "l", lock_timeout=0.1)
     t = threading.Thread(target=ex.execute_fix, args=(INCIDENT, "restart_container", "redis", {}))
-    t.start(); time.sleep(0.1)
+    t.start()
+    wait_until_inside_action(events, ("restart", "redis"))
     assert refused(ex.execute_fix(INCIDENT, "restart_container", "postgres", {}, APPROVAL), "LOCK_TIMEOUT")
     t.join()
     assert gateway.consumed == []
