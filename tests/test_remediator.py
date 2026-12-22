@@ -274,7 +274,7 @@ def test_the_remediator_never_touches_diagnostic_tools_or_the_executor():
 # ---------------------------------------------------------------- config version must come from the evidence
 
 def test_a_configuration_value_is_not_accepted_as_a_version_number():
-    # Seen in a live run: the model used the old VALUE (20) as the version.
+    # A configuration value must never be accepted as a version number.
     evidence = ["db_pool_size: active version 3 = 1; version 2 = 20; version 1 = 20", "pool exhausted"]
     wrong = config_proposal({"key": "db_pool_size", "version": 20})
     right = config_proposal({"key": "db_pool_size", "version": 2})
