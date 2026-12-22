@@ -1,5 +1,8 @@
+
 from datetime import datetime, timezone
 from uuid import uuid4
+
+import pytest
 
 from contracts.enums import (
     AlertType,
@@ -8,11 +11,25 @@ from contracts.enums import (
     RecoveryAction,
     ServiceName,
 )
-from contracts.schemas import Alert, RemediationProposal
-from supervisor.approval_service import approval_service
+from contracts.schemas import Alert, ApprovalRecord, RemediationProposal
+from sentinel_database import db
 from supervisor.continuation import continue_after_approval
-from supervisor.graph import build_supervisor_graph
 from supervisor.state import create_initial_state
+
+
+@pytest.fixture
+def temporary_database(tmp_path, monkeypatch):
+    # Keep test data separate from the project's actual database.
+    monkeypatch.setattr(db, "_engine", None)
+    monkeypatch.setattr(db, "_session_factory", None)
+
+    database_path = tmp_path / "test_continuation.sqlite"
+    db.configure_database(f"sqlite:///{database_path.as_posix()}")
+
+    yield
+
+    if db._engine is not None:
+        db._engine.dispose()
 
 
 def make_pending_state():
@@ -22,63 +39,90 @@ def make_pending_state():
         incident_id=incident_id,
         service=ServiceName.POSTGRES,
         alert_type=AlertType.SERVICE_DOWN,
-        severity="high",
+        severity="critical",
         description="Test database failure.",
         observed_measurements={},
         timestamp=datetime.now(timezone.utc),
     )
 
-    state = create_initial_state(alert)
-
-    state["proposal"] = RemediationProposal(
+    proposal = RemediationProposal(
         incident_id=incident_id,
         action=RecoveryAction.RESTART_CONTAINER,
         target=ServiceName.POSTGRES,
+        parameters={},
         reason="Testing Supervisor continuation.",
         advisory_risk="high",
         expected_side_effects=[],
     )
 
-    return build_supervisor_graph().invoke(state)
+    # Save the incident first because approvals reference it.
+    assert db.save_incident(alert.model_dump(mode="json")) is None
+
+    state = create_initial_state(alert)
+    state["proposal"] = proposal
+
+    approval_id = uuid4()
+
+    record = ApprovalRecord(
+        approval_id=approval_id,
+        incident_id=incident_id,
+        action=RecoveryAction.RESTART_CONTAINER,
+        target=ServiceName.POSTGRES,
+        parameters={},
+        risk="high",
+        status=ApprovalDecision.PENDING,
+        requested_at=datetime.now(timezone.utc),
+    )
+
+    saved = db.save_approval(record.model_dump(mode="json"))
+    assert saved["ok"] is True
+
+    # Load the authoritative approval record from the database.
+    state["approval"] = db.get_approval(str(approval_id))
+    assert state["approval"] is not None
+
+    return state
 
 
-# Test 1: Pending approval
-state = make_pending_state()
-state = continue_after_approval(state)
-assert state["status"] == IncidentStatus.PENDING_APPROVAL
-print("Pending continuation test passed!")
-
-
-# Test 2: Approved request
-state = make_pending_state()
-approval_service.decide(
-    state["approval"].approval_id,
-    ApprovalDecision.APPROVED,
-    "test-admin",
+@pytest.mark.parametrize(
+    "decision,expected_status",
+    [
+        (None, IncidentStatus.PENDING_APPROVAL),
+        (ApprovalDecision.APPROVED, IncidentStatus.RECOVERING),
+        (ApprovalDecision.REJECTED, IncidentStatus.ESCALATED),
+    ],
 )
-state = continue_after_approval(state)
-assert state["status"] == IncidentStatus.RECOVERING
-assert state["approval"].status == ApprovalDecision.APPROVED
-print("Approved continuation test passed!")
+def test_approval_continuation(
+    temporary_database,
+    decision,
+    expected_status,
+):
+    state = make_pending_state()
+
+    if decision is not None:
+        result = db.save_approval({
+            "approval_id": str(state["approval"].approval_id),
+            "status": decision.value,
+            "approver": "test-admin",
+        })
+        assert result["ok"] is True
+
+    updated_state = continue_after_approval(state)
+
+    assert updated_state["status"] == expected_status
+    assert updated_state["approval"].status == (
+        decision or ApprovalDecision.PENDING
+    )
 
 
-# Test 3: Rejected request
-state = make_pending_state()
-approval_service.decide(
-    state["approval"].approval_id,
-    ApprovalDecision.REJECTED,
-    "test-admin",
-)
-state = continue_after_approval(state)
-assert state["status"] == IncidentStatus.ESCALATED
-print("Rejected continuation test passed!")
+def test_missing_approval_continuation(temporary_database):
+    state = make_pending_state()
+    state["approval"] = None
 
+    updated_state = continue_after_approval(state)
 
-# Test 4: Missing approval
-state = make_pending_state()
-state["approval"] = None
-state = continue_after_approval(state)
-assert state["status"] == IncidentStatus.FAILED
-print("Missing approval continuation test passed!")
-
-print("\nAll Supervisor continuation tests passed!")
+    assert updated_state["status"] == IncidentStatus.FAILED
+    assert any(
+        "approval record is missing" in error.lower()
+        for error in updated_state["errors"]
+    )

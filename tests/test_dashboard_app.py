@@ -110,7 +110,11 @@ def test_history_tab_lists_earlier_decisions():
     assert set(rows["Status"]) == {"APPROVED", "REJECTED", "TIMED_OUT"}
 
 
-def test_planned_pages_show_a_placeholder():
+def test_chaos_testing_page_renders():
     at = open_page("Chaos Testing")
     assert not at.exception
-    assert any("planned" in i.value for i in at.info)
+    assert any("Select scenario(s)" in item.label for item in at.multiselect)
+    assert any(
+        "Inject selected failure(s)" in item.label
+        for item in at.button
+    )

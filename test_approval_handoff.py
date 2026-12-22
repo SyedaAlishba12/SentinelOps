@@ -1,6 +1,8 @@
+
 from datetime import datetime, timezone
 from uuid import uuid4
 
+import pytest
 from fastapi.testclient import TestClient
 
 from contracts.enums import (
@@ -11,17 +13,29 @@ from contracts.enums import (
     ServiceName,
 )
 from contracts.schemas import Alert, RemediationProposal
-
+from sentinel_database import db
 from supervisor.approval_api import app
-from supervisor.approval_service import approval_service
-from supervisor.graph import build_supervisor_graph
-from supervisor.nodes import handle_approval_decision
+from supervisor.approval_graph import open_approval_graph
 from supervisor.state import create_initial_state
+from langgraph.types import Command
 
 
-def test_approval_handoff():
+@pytest.fixture
+def temporary_database(tmp_path, monkeypatch):
+    monkeypatch.setattr(db, "_engine", None)
+    monkeypatch.setattr(db, "_session_factory", None)
+
+    database_path = tmp_path / "test_approval_handoff.sqlite"
+    db.configure_database(f"sqlite:///{database_path.as_posix()}")
+
+    yield
+
+    if db._engine is not None:
+        db._engine.dispose()
+
+
+def test_approval_handoff(tmp_path, temporary_database):
     client = TestClient(app)
-    graph = build_supervisor_graph()
 
     incident_id = uuid4()
 
@@ -35,6 +49,8 @@ def test_approval_handoff():
         timestamp=datetime.now(timezone.utc),
     )
 
+    assert db.save_incident(alert.model_dump(mode="json")) is None
+
     state = create_initial_state(alert)
 
     state["proposal"] = RemediationProposal(
@@ -42,22 +58,36 @@ def test_approval_handoff():
         action=RecoveryAction.RESTART_CONTAINER,
         target=ServiceName.POSTGRES,
         parameters={},
-        reason="Testing approval handoff.",
+        reason="Testing persistent approval handoff.",
         advisory_risk="high",
         expected_side_effects=[],
     )
 
-    # Step 1: Supervisor creates the approval.
-    state = graph.invoke(state)
+    checkpoint_path = str(tmp_path / "handoff_checkpoints.sqlite")
 
-    assert state["status"] == IncidentStatus.PENDING_APPROVAL
-    assert state["approval"] is not None
+    config = {
+        "configurable": {
+            "thread_id": str(incident_id),
+        }
+    }
 
-    approval_id = state["approval"].approval_id
+    # Step 1: Start the persistent Supervisor graph.
+    with open_approval_graph(checkpoint_path) as graph:
+        paused = graph.invoke(state, config=config)
 
-    print("Supervisor approval creation passed!")
+        assert "__interrupt__" in paused
+        assert paused["status"] == IncidentStatus.PENDING_APPROVAL
+        assert paused["approval"] is not None
 
-    # Step 2: Submit the human decision through the API.
+        approval_id = paused["approval"].approval_id
+
+    # Step 2: Verify the approval is stored in the database.
+    saved = db.get_approval(str(approval_id))
+
+    assert saved is not None
+    assert saved.status == ApprovalDecision.PENDING
+
+    # Step 3: Submit the human decision through the API.
     response = client.post(
         f"/approvals/{approval_id}/decision",
         json={
@@ -69,25 +99,15 @@ def test_approval_handoff():
     assert response.status_code == 200
     assert response.json()["status"] == "APPROVED"
 
-    print("API approval decision passed!")
+    # Step 4: Resume the same persistent graph.
+    with open_approval_graph(checkpoint_path) as graph:
+        resumed = graph.invoke(
+            Command(resume=True),
+            config=config,
+        )
 
-    # Step 3: Retrieve the updated approval.
-    state["approval"] = approval_service.get(approval_id)
+    assert resumed["status"] == IncidentStatus.RECOVERING
+    assert resumed["approval"].status == ApprovalDecision.APPROVED
 
-    assert state["approval"].status == ApprovalDecision.APPROVED
-
-    print("Updated approval retrieval passed!")
-
-    # Step 4: Continue the Supervisor decision handling.
-    result = handle_approval_decision(state)
-    state.update(result)
-
-    assert state["status"] == IncidentStatus.RECOVERING
-
-    print("Supervisor continuation passed!")
-
-    print("\nAll approval handoff tests passed!")
-
-
-if __name__ == "__main__":
-    test_approval_handoff()
+    # The approval gate must not execute recovery itself.
+    assert resumed["executor_result"] is None
