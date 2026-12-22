@@ -1,0 +1,68 @@
+{
+  "id": "bad_deployment",
+  "title": "Faulty new deployment",
+  "root_cause": "BAD_DEPLOYMENT",
+  "description": "A recently deployed version of a service is failing, so errors started right after the image changed. Restarting usually does not help because the new version itself is faulty.",
+  "alert_types": [
+    "ERROR_RATE_HIGH",
+    "HEALTH_CHECK_FAILING"
+  ],
+  "services": [
+    "banking-api",
+    "payment-worker"
+  ],
+  "keywords": [
+    "errors after deployment",
+    "error rate high after new version",
+    "recent deployment",
+    "image changed",
+    "new release failing",
+    "500 errors",
+    "exceptions after update",
+    "regression",
+    "faulty version",
+    "started failing after deploy",
+    "failing since release"
+  ],
+  "possible_causes": [
+    "The newly deployed version contains a defect."
+  ],
+  "symptoms": [
+    "Errors began right after the service image changed.",
+    "The container is running but requests fail or the health check fails.",
+    "The same error repeats in the logs."
+  ],
+  "evidence_to_inspect": [
+    {
+      "tool": "inspect_container",
+      "look_for": "Image or creation time changed recently; container is running."
+    },
+    {
+      "tool": "get_service_logs",
+      "look_for": "Errors start at the time of the deployment and the same exception repeats."
+    },
+    {
+      "tool": "run_health_check",
+      "look_for": "The service fails its check while postgres and redis are healthy."
+    }
+  ],
+  "suggested_recovery": {
+    "action": "rollback_deployment",
+    "targets": [
+      "banking-api",
+      "payment-worker"
+    ],
+    "parameters": {},
+    "notes": "Roll back only the affected service to the previous version."
+  },
+  "risk": {
+    "level": "high",
+    "approval_required": true,
+    "notes": "High risk: changes the running version. Human approval is required."
+  },
+  "verification_steps": [
+    "run_health_check reports healthy.",
+    "Error rate returns below its threshold.",
+    "The service is running the previous version."
+  ]
+}

@@ -1,0 +1,70 @@
+{
+  "id": "api_unavailable",
+  "title": "Banking API unavailable",
+  "root_cause": "API_STOPPED",
+  "description": "The banking API container is stopped or not responding, so requests to the API fail and its health endpoint does not answer.",
+  "alert_types": [
+    "SERVICE_DOWN",
+    "HEALTH_CHECK_FAILING"
+  ],
+  "services": [
+    "banking-api"
+  ],
+  "keywords": [
+    "api down",
+    "api not responding",
+    "api unreachable",
+    "connection refused",
+    "service unavailable",
+    "health endpoint failing",
+    "requests failing",
+    "container exited",
+    "container stopped",
+    "api container stopped",
+    "502",
+    "503",
+    "not reachable",
+    "no response from api"
+  ],
+  "possible_causes": [
+    "The API container stopped or was killed.",
+    "The API process exited after a crash."
+  ],
+  "symptoms": [
+    "All requests to the banking API fail or time out.",
+    "The banking-api health check fails.",
+    "Container status is exited or not running."
+  ],
+  "evidence_to_inspect": [
+    {
+      "tool": "inspect_container",
+      "look_for": "Container status exited or not running, and its exit code."
+    },
+    {
+      "tool": "get_service_logs",
+      "look_for": "Last log lines before the stop: crash, shutdown or fatal error messages."
+    },
+    {
+      "tool": "run_health_check",
+      "look_for": "banking-api cannot be reached, while postgres and redis health checks pass (so the dependencies are not the cause)."
+    }
+  ],
+  "suggested_recovery": {
+    "action": "restart_container",
+    "targets": [
+      "banking-api"
+    ],
+    "parameters": {},
+    "notes": "Restart only the API container."
+  },
+  "risk": {
+    "level": "low",
+    "approval_required": false,
+    "notes": "Brief interruption; requests in flight during the restart will fail."
+  },
+  "verification_steps": [
+    "run_health_check on banking-api reports healthy.",
+    "Error rate returns below its threshold.",
+    "The container stays running and does not exit again right away."
+  ]
+}
