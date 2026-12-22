@@ -1,0 +1,127 @@
+# SentinelOps infrastructure (Member 3).
+# Run from the REPO ROOT:
+#   docker compose --env-file .env -f infrastructure/docker-compose.yml up -d --build
+#
+# Container names are fixed and equal the ServiceName enum values, so the
+# Monitor and the Executor can address containers directly by service name.
+#
+# IMPORTANT
+#  * Never run `docker compose down -v` - it deletes the PostgreSQL volume.
+#  * Chaos "stop" scenarios must use `docker stop` (restart policy unless-stopped
+#    does NOT restart a manually stopped container). `docker kill`/crashes WOULD
+#    be auto-restarted by Docker and would silently self-heal the experiment.
+name: sentinelops
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "5m"
+    max-file: "3"
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB in .env}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:${POSTGRES_HOST_PORT:-5432}:5432"
+    networks: [sentinelops-net]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+    logging: *default-logging
+
+  redis:
+    # Temporary cache / coordination only. Never the permanent banking database,
+    # so persistence is switched off on purpose.
+    image: redis:7-alpine
+    container_name: redis
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    ports:
+      - "127.0.0.1:${REDIS_HOST_PORT:-6379}:6379"
+    networks: [sentinelops-net]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 3s
+    logging: *default-logging
+
+  banking-api:
+    # Build context is the repo root so the image can copy Member 2's banking/ package.
+    build:
+      context: ..
+      dockerfile: infrastructure/api/Dockerfile
+      args:
+        APP_RELEASE: ${API_IMAGE_TAG:-1.0.0}
+        RELEASE_PROFILE: ${API_RELEASE_PROFILE:-standard}
+    image: sentinelops/banking-api:${API_IMAGE_TAG:-1.0.0}
+    container_name: banking-api
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      REDIS_URL: redis://redis:6379/0
+      # Test-environment switches (Member 2's hooks read FAULT_HOOKS). Empty = all off. Only the
+      # Chaos Injector sets API_FAULT_HOOKS, by recreating this container with the SAME image.
+      FAULT_HOOKS: ${API_FAULT_HOOKS:-}
+    ports:
+      - "127.0.0.1:${API_HOST_PORT:-8000}:8000"
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    networks: [sentinelops-net]
+    # Limits make HIGH_CPU / HIGH_MEMORY measurable and keep injected faults contained.
+    mem_limit: 512m
+    cpus: 1.0
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    logging: *default-logging
+
+  payment-worker:
+    # Packages Member 2's root worker/worker.py + banking/. No second copy of worker logic.
+    build:
+      context: ..
+      dockerfile: infrastructure/worker/Dockerfile
+    image: sentinelops/payment-worker:${WORKER_IMAGE_TAG:-1.0.0}
+    container_name: payment-worker
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    networks: [sentinelops-net]
+    mem_limit: 256m
+    cpus: 0.5
+    # Container-level check = both dependencies reachable. The behavioural check
+    # (a real test transfer) is done by monitor/health_checks.py on the host.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; [socket.create_connection(a, 3).close() for a in (('postgres', 5432), ('redis', 6379))]"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    logging: *default-logging
+
+networks:
+  sentinelops-net:
+    driver: bridge
+
+volumes:
+  postgres_data:

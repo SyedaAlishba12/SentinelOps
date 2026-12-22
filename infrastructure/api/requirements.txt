@@ -1,0 +1,11 @@
+# Runtime packages baked into the banking-api image.
+# Matches the imports in banking/ on feature/banking-baseline-dashboard (checked by Member 3).
+# NOTE: the JWT library's import name is "jwt" but its PyPI package is PyJWT (not "jwt").
+fastapi>=0.110
+uvicorn[standard]>=0.29
+sqlalchemy>=2.0
+psycopg2-binary>=2.9
+pydantic>=2.0
+PyJWT>=2.8
+bcrypt>=4.0
+redis>=5.0
