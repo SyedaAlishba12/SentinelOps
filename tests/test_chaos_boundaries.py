@@ -59,3 +59,23 @@ def test_scenario_module_is_only_imported_by_the_injector_and_harness():
         if any(m.startswith("chaos.scenarios") for m in imported_modules(p)) and not rel.startswith("experiments/"):
             offenders.append(rel)
     assert offenders == []
+
+
+def test_agent_side_code_never_imports_the_experiment_harness():
+    offenders = [str(p.relative_to(ROOT)) for p in python_files(NEVER_IMPORT_CHAOS_AT_ALL + ["baseline", "reports", "runbooks"])
+                 if any(m == "experiments" or m.startswith("experiments.") for m in imported_modules(p))]
+    assert offenders == [], f"These files import the harness: {offenders}"
+
+
+def test_adapters_and_approver_never_see_the_chaos_package():
+    for name in ("approaches.py", "scripted_approver.py", "timeline.py", "audit_reader.py"):
+        mods = imported_modules(ROOT / "experiments" / name)
+        assert not any(m == "chaos" or m.startswith("chaos.") for m in mods), name
+
+
+def test_only_runner_wiring_and_cli_touch_the_injector():
+    allowed = {"runner.py", "wiring.py", "__main__.py", "frozen_config.py", "plan.py"}
+    for p in (ROOT / "experiments").glob("*.py"):
+        mods = imported_modules(p)
+        if any(m == "chaos" or m.startswith("chaos.") for m in mods):
+            assert p.name in allowed, p.name

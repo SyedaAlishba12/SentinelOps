@@ -551,3 +551,20 @@ def test_new_modules_never_remove_kill_exec_or_touch_volumes(name):
 
 def test_every_scenario_method_is_implemented():
     assert {s.method for s in SCENARIOS.values()} <= inj.IMPLEMENTED_METHODS
+
+
+# ---------------------------------------------------------------- ground truth when two scenarios hit one service
+def test_fault_and_load_on_one_service_record_the_fault_as_the_cause(world, tmp_path):
+    from experiments.experiment_logger import ExperimentLogger
+    log = ExperimentLogger(tmp_path / "results.csv")
+    world.chaos.inject(["S8", "S5"], "r1")
+    log.append_row({"run_id": "r1", "scenario_ids": ["S8", "S5"], "approach": "SentinelOps",
+                    "incident_ids": ["i-1"], "injection_timestamp": "2026-12-19T10:00:00.000Z",
+                    "target": "banking-api"})
+    world.chaos.reset("r1")
+    assert world.chaos.record_ground_truth("r1", log) == {"ok": True, "rows_updated": 1,
+                                                          "scenarios_without_rows": []}
+    assert [r["root_cause_actual"] for r in log.read_rows()] == ["SLOW_DATABASE_QUERY"]
+    lines = (world.tmp / "restricted" / "injection_log.jsonl").read_text(encoding="utf-8").splitlines()
+    events = [json.loads(x) for x in lines]
+    assert any(e["event"] == "ground_truth_secondary" and e["scenario_ids"] == ["S5"] for e in events)
