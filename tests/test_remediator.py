@@ -129,13 +129,22 @@ def test_restart_and_rollback_must_use_empty_parameters():
     assert "empty parameters" in llm.calls[1]["messages"][-1]["content"]
 
 
+CONFIG_EVIDENCE = [
+    "pool_size: active version 3 = 0; version 2 = 20; version 1 = 20",
+    "banking-api logs show the connection pool is exhausted",
+]
+
+
+def config_diagnosis(evidence=None):
+    return make_diagnosis("WRONG_CONFIGURATION", evidence=evidence or CONFIG_EVIDENCE)
+
+
 def config_proposal(parameters):
     return proposal("update_approved_config", "banking-api", parameters, risk="high")
 
 
 def test_valid_config_update_is_accepted():
-    diagnosis = make_diagnosis("WRONG_CONFIGURATION", evidence=["pool_size is 0 in version 3; version 2 was 20"])
-    result, _ = run([config_proposal({"key": "pool_size", "version": 2})], diagnosis)
+    result, _ = run([config_proposal({"key": "pool_size", "version": 2})], config_diagnosis())
     assert result["ok"]
     assert result["proposal"]["action"] == "update_approved_config"
     assert result["proposal"]["target"] == "banking-api"
@@ -154,8 +163,10 @@ def test_valid_config_update_is_accepted():
     ],
 )
 def test_invalid_config_parameters_are_sent_back(bad_parameters):
-    diagnosis = make_diagnosis("WRONG_CONFIGURATION")
-    result, llm = run([config_proposal(bad_parameters), config_proposal({"key": "pool_size", "version": 2})], diagnosis)
+    result, llm = run(
+        [config_proposal(bad_parameters), config_proposal({"key": "pool_size", "version": 2})],
+        config_diagnosis(),
+    )
     assert result["ok"] and result["proposal"]["parameters"] == {"key": "pool_size", "version": 2}
     assert "must be exactly" in llm.calls[1]["messages"][-1]["content"]
 
@@ -200,7 +211,7 @@ def test_previous_failed_or_rejected_actions_are_not_repeated():
 def test_parameter_order_does_not_hide_a_repeat():
     history = [{"action": "update_approved_config", "target": "banking-api",
                 "parameters": {"version": 2, "key": "pool_size"}, "outcome": "FAILED"}]
-    diagnosis = make_diagnosis("WRONG_CONFIGURATION")
+    diagnosis = config_diagnosis()
     repeat = proposal("update_approved_config", "banking-api", {"key": "pool_size", "version": 2}, risk="high")
     different = proposal("update_approved_config", "banking-api", {"key": "pool_size", "version": 1}, risk="high")
     result, _ = run([repeat, different], diagnosis, history)
@@ -258,3 +269,54 @@ def test_the_remediator_never_touches_diagnostic_tools_or_the_executor():
     source = (Path(__file__).resolve().parents[1] / "agents" / "remediator.py").read_text(encoding="utf-8")
     for forbidden in ("executor", "diagnostic_tools", "DiagnosticToolbox", "docker"):
         assert forbidden not in source
+
+
+# ---------------------------------------------------------------- config version must come from the evidence
+
+def test_a_configuration_value_is_not_accepted_as_a_version_number():
+    # Seen in a live run: the model used the old VALUE (20) as the version.
+    evidence = ["db_pool_size: active version 3 = 1; version 2 = 20; version 1 = 20", "pool exhausted"]
+    wrong = config_proposal({"key": "db_pool_size", "version": 20})
+    right = config_proposal({"key": "db_pool_size", "version": 2})
+    result, llm = run([wrong, right], config_diagnosis(evidence))
+    assert result["ok"] and result["proposal"]["parameters"] == {"key": "db_pool_size", "version": 2}
+    feedback = llm.calls[1]["messages"][-1]["content"]
+    assert "Version 20 is not stated as a version number" in feedback
+    assert "[1, 2, 3]" in feedback
+
+
+def test_a_value_mentioned_without_the_word_version_does_not_count():
+    evidence = ["db_pool_size is set to 1, down from 20", "connection pool exhausted"]
+    result, llm = run(
+        [config_proposal({"key": "db_pool_size", "version": 20}), {"no_safe_alternative": True, "reason": "No version stated"}],
+        config_diagnosis(evidence),
+    )
+    assert result["error_code"] == "NO_SAFE_ALTERNATIVE"
+    assert "states no configuration version numbers" in llm.calls[1]["messages"][-1]["content"]
+
+
+def test_a_key_that_is_not_in_the_evidence_is_refused():
+    result, llm = run(
+        [config_proposal({"key": "log_level", "version": 2}), config_proposal({"key": "pool_size", "version": 2})],
+        config_diagnosis(),
+    )
+    assert result["proposal"]["parameters"]["key"] == "pool_size"
+    assert "does not appear in the diagnosis evidence" in llm.calls[1]["messages"][-1]["content"]
+
+
+@pytest.mark.parametrize(
+    "evidence_text, expected",
+    [
+        ("version 2", {2}),
+        ("Version: 3 = 1, version 2 = 20", {2, 3}),
+        ("v2 and v3", {2, 3}),
+        ("versions 1 and 2 held 20", {1, 2}),
+        ("version=4", {4}),
+        ("down from 20, now 1", set()),
+        ("conversion 7", set()),
+    ],
+)
+def test_versions_stated(evidence_text, expected):
+    from agents.remediator import versions_stated
+
+    assert versions_stated(evidence_text) == expected
