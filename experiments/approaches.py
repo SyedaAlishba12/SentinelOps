@@ -25,10 +25,8 @@ from typing import Callable
 
 ENTRY_PATTERN = re.compile(r"[A-Za-z_][\w.]*:[A-Za-z_]\w*")
 WORKFLOW_ENV, BASELINE_ENV = "SENTINELOPS_WORKFLOW_ENTRY", "BASELINE_ENTRY"
-WORKFLOW_DEFAULTS = ("orchestrator.workflow:run_incident_workflow", "orchestrator.supervisor:run_incident_workflow",
-                     "orchestrator:run_incident_workflow")
-BASELINE_DEFAULTS = ("baseline.rule_engine:run_baseline", "baseline.rule_engine:handle_alert",
-                     "baseline.rule_engine:run_incident_workflow")
+WORKFLOW_DEFAULTS = ("supervisor.workflow:run_incident_workflow",)
+BASELINE_DEFAULTS = ("supervisor.workflow:run_baseline_workflow",)
 MANUAL_ACTIONS = ("restart_container", "rollback_deployment", "update_approved_config", "none")
 
 
@@ -146,6 +144,7 @@ class WorkflowAdapter:
         self.approach, self.entry, self.records = approach, entry, records
         self._threads: dict[str, threading.Thread] = {}
         self._errors: dict[str, str] = {}
+        self._results: dict[str, dict] = {}
         self._closed = False
 
     def start_incident(self, alert: dict) -> None:
@@ -155,10 +154,13 @@ class WorkflowAdapter:
 
         def work() -> None:
             try:
-                self.entry(alert)
-            except Exception as exc:                      # type only: the message could contain anything
-                self._errors[incident_id] = type(exc).__name__
+                result = self.entry(alert)
 
+                if isinstance(result, dict):
+                    self._results[incident_id] = result
+
+            except Exception as exc:
+                self._errors[incident_id] = type(exc).__name__
         thread = threading.Thread(target=work, name=f"incident-{incident_id[:8]}", daemon=True)
         self._threads[incident_id] = thread
         thread.start()
@@ -168,14 +170,34 @@ class WorkflowAdapter:
 
     def status(self, incident_id: str) -> str:
         thread = self._threads.get(incident_id)
+
         if thread is None:
             return "failed"
+
         if thread.is_alive():
             return "running"
+
         if incident_id in self._errors:
             return "failed"
+
+        result = self._results.get(incident_id)
+
+        if result is not None:
+            status = result.get("status")
+
+            if status == "ESCALATED":
+                return "escalated"
+
+            if status == "FAILED" or result.get("ok") is False:
+                return "failed"
+
         try:
-            return "escalated" if self.records and self.records.facts(incident_id).get("escalated") else "finished"
+            return (
+                "escalated"
+                if self.records
+                and self.records.facts(incident_id).get("escalated")
+                else "finished"
+            )
         except Exception:
             return "finished"
 

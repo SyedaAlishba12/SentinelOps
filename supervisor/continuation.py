@@ -1,16 +1,14 @@
-from supervisor.approval_service import approval_service
-from supervisor.nodes import handle_approval_decision
-from supervisor.state import SupervisorState
+﻿from sentinel_database import get_approval
 
 from contracts.enums import IncidentStatus
+from supervisor.nodes import handle_approval_decision
+from supervisor.state import SupervisorState
 
 
 def continue_after_approval(
     state: SupervisorState,
 ) -> SupervisorState:
-    """
-    Retrieve the latest approval and continue the workflow.
-    """
+    """Continue using the authoritative database approval."""
 
     approval = state["approval"]
 
@@ -21,22 +19,16 @@ def continue_after_approval(
         ]
         return state
 
-    try:
-        updated_approval = approval_service.get(
-            approval.approval_id
-        )
+    updated_approval = get_approval(str(approval.approval_id))
 
-    except ValueError as exc:
+    if updated_approval is None:
         state["status"] = IncidentStatus.FAILED
         state["errors"] = state["errors"] + [
-            f"Continuation failed: {exc}"
+            "Continuation failed: approval not found in database."
         ]
         return state
 
     state["approval"] = updated_approval
-
-    result = handle_approval_decision(state)
-
-    state.update(result)
+    state.update(handle_approval_decision(state))
 
     return state
