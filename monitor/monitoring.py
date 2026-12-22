@@ -37,8 +37,7 @@ PRE_REDACTION_CAP = 5000
 
 # Container fields the Diagnoser may see. Everything else (environment variables, command line,
 # mounts, labels ...) is never copied out of the Docker inspection result.
-CONTAINER_FIELDS = ("status", "health", "image", "image_id", "created_at", "started_at", "restart_count")
-
+CONTAINER_FIELDS = ("status", "health", "image", "image_id", "started_at", "restart_count")
 
 def is_real_mode() -> bool:
     return (env.get("MONITOR_MODE", "mock") or "mock").strip().lower() == "real"
