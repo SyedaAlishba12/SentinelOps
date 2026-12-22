@@ -49,7 +49,7 @@ def test_load_entry_never_runs_the_function():
     assert ap.load_entry("X", (), {"X": "os:system"}) is __import__("os").system
 
 
-# ---------------------------------------------------------------- Member 4 records
+# ---------------------------------------------------------------- Member 4 records (fake db module)
 class Color(Enum):
     RED = "red"
 
@@ -58,32 +58,84 @@ def fake_db(**functions):
     return types.SimpleNamespace(**functions)
 
 
-def test_records_read_dict_incidents_and_approvals():
-    when = datetime(2026, 12, 19, 10, 0, 7, tzinfo=timezone.utc)
-    db = fake_db(
-        get_incident=lambda i: {"diagnosis_completed_at": when, "root_cause": Color.RED, "proposed_action": "restart_container",
-                                "retry_count": 1, "tool_call_count": 4},
-        list_approvals=lambda i: [{"approval_id": "a1", "requested_at": when, "decided_at": None, "status": "PENDING"}],
-        get_escalation_details=lambda i: None)
+WHEN = datetime(2026, 12, 19, 10, 0, 7, tzinfo=timezone.utc)
+
+
+def diag(cause, history, ts="2026-12-19T10:00:07.000Z", metrics=None):
+    response = {"incident_id": "i", "root_cause": cause, "confidence": 0.9, "evidence": [],
+                "investigation_history": history}
+    if metrics:
+        response["metrics"] = metrics
+    return {"agent_name": "diagnoser", "response": response, "timestamp": ts}
+
+
+def prop(action, ts="2026-12-19T10:00:09.000Z"):
+    return {"agent_name": "remediator", "response": {"action": action, "target": "payment-worker"}, "timestamp": ts}
+
+
+def approval(i="a1", status="APPROVED", action="restart_container"):
+    return types.SimpleNamespace(approval_id=i, requested_at=WHEN, decided_at=WHEN, status=status, action=action)
+
+
+def test_facts_come_from_the_agent_logs():
+    db = fake_db(get_incident=lambda i: {"status": "RESOLVED"},
+                 list_agent_logs=lambda i: [diag("WORKER_STOPPED", ["Checked container", "Fetched logs"]),
+                                            prop("restart_container")],
+                 list_approvals=lambda i: [approval()], get_escalation_details=lambda i: None)
     facts = Member4Records(db).facts("i")
     assert facts["diagnosis_completed_timestamp"] == "2026-12-19T10:00:07.000Z"
-    assert facts["root_cause_predicted"] == "red" and facts["retry_count"] == 1 and facts["tool_call_count"] == 4
+    assert facts["root_cause_predicted"] == "WORKER_STOPPED" and facts["action_proposed"] == "restart_container"
+    assert facts["tool_call_count"] == 2 and facts["retry_count"] == 0
     assert facts["approvals"] == [{"approval_id": "a1", "requested_at": "2026-12-19T10:00:07.000Z",
-                                   "decided_at": None, "status": "PENDING"}]
+                                   "decided_at": "2026-12-19T10:00:07.000Z", "status": "APPROVED"}]
     assert "escalated" not in facts and facts["notes"] == []
 
 
-def test_records_read_object_incidents_and_nested_names():
-    incident = types.SimpleNamespace(diagnosis=types.SimpleNamespace(root_cause="HIGH_CPU"), retries=0)
-    facts = Member4Records(fake_db(get_incident=lambda i: incident)).facts("i")
-    assert facts["root_cause_predicted"] == "HIGH_CPU" and facts["retry_count"] == 0     # 0 is a value, not missing
-    assert "diagnosis_completed_timestamp" in facts["notes"][0]
+def test_stored_metrics_win_over_the_history_length():
+    db = fake_db(get_incident=lambda i: {}, list_agent_logs=lambda i: [diag("X", ["a"], metrics={"tool_calls": 5})])
+    assert Member4Records(db).facts("i")["tool_call_count"] == 5
 
 
-def test_missing_fields_are_named_not_invented():
-    facts = Member4Records(fake_db(get_incident=lambda i: {"root_cause": "HIGH_CPU"})).facts("i")
-    assert "root_cause_predicted" in facts and "tool_call_count" not in facts
-    assert "tool_call_count" in facts["notes"][0] and "retry_count" in facts["notes"][0]
+def test_second_investigation_and_extra_proposals_count_as_retries_and_the_last_ones_win():
+    logs = [diag("UNKNOWN", ["a", "b"], ts="t1"), diag("HIGH_CPU", ["c"], ts="t2"),
+            prop("restart_container"), prop("rollback_deployment")]
+    db = fake_db(get_incident=lambda i: {}, list_agent_logs=lambda i: logs, list_approvals=lambda i: [])
+    facts = Member4Records(db).facts("i")
+    assert facts["root_cause_predicted"] == "HIGH_CPU" and facts["diagnosis_completed_timestamp"] == "t2"
+    assert facts["action_proposed"] == "rollback_deployment"
+    assert facts["tool_call_count"] == 3 and facts["retry_count"] == 2          # 1 extra diagnosis + 1 extra proposal
+
+
+def test_baseline_has_no_diagnosis_and_takes_its_action_from_the_approval():
+    db = fake_db(get_incident=lambda i: {"status": "RESOLVED"}, list_agent_logs=lambda i: [],
+                 list_approvals=lambda i: [approval("a1", "REJECTED", "restart_container"),
+                                           approval("a2", "APPROVED", "rollback_deployment")])
+    facts = Member4Records(db).facts("i", expect_diagnosis=False)
+    assert "root_cause_predicted" not in facts and "tool_call_count" not in facts
+    assert facts["action_proposed"] == "rollback_deployment" and facts["retry_count"] == 1
+    assert facts["notes"] == []
+
+
+def test_missing_diagnosis_is_noted_for_the_agentic_approach_only():
+    db = fake_db(get_incident=lambda i: {"status": "INVESTIGATING"}, list_agent_logs=lambda i: [])
+    assert Member4Records(db).facts("i")["notes"] == ["no diagnosis was recorded by the approach"]
+    assert Member4Records(db).facts("i", expect_diagnosis=False)["notes"] == []
+
+
+def test_agent_errors_are_named_without_their_messages():
+    logs = [{"agent_name": "diagnoser", "response": {"error_code": "LLM_TIMEOUT", "message": "key=abc"}, "timestamp": "t"}]
+    db = fake_db(get_incident=lambda i: {}, list_agent_logs=lambda i: logs)
+    notes = Member4Records(db).facts("i")["notes"]
+    assert "agent error(s) recorded: LLM_TIMEOUT" in notes and "abc" not in str(notes)
+
+
+def test_escalation_from_the_escalation_record_or_the_incident_status():
+    db = fake_db(get_incident=lambda i: {}, get_escalation_details=lambda i: {"created_at": "2026-12-19T10:01:00.000Z"})
+    facts = Member4Records(db).facts("i")
+    assert facts["escalated"] is True and facts["escalation_timestamp"] == "2026-12-19T10:01:00.000Z"
+    db = fake_db(get_incident=lambda i: {"status": "ESCALATED", "resolved_at": "2026-12-19T10:02:00.000Z"})
+    facts = Member4Records(db).facts("i")
+    assert facts["escalated"] is True and facts["escalation_timestamp"] == "2026-12-19T10:02:00.000Z"
 
 
 def test_error_dict_and_absent_functions_are_treated_as_not_found():
@@ -91,12 +143,11 @@ def test_error_dict_and_absent_functions_are_treated_as_not_found():
     facts = Member4Records(fake_db(get_incident=lambda i: err)).facts("i")
     assert facts["notes"] == ["incident record not found in the approach's database"] and facts["approvals"] == []
     assert Member4Records(fake_db()).facts("i")["approvals"] == []
+    assert Member4Records(fake_db()).status("i") is None
 
 
-def test_escalation_marks_the_incident_escalated():
-    db = fake_db(get_incident=lambda i: {}, get_escalation_details=lambda i: {"escalated_at": "2026-12-19T10:01:00.000Z"})
-    facts = Member4Records(db).facts("i")
-    assert facts["escalated"] is True and facts["escalation_timestamp"] == "2026-12-19T10:01:00.000Z"
+def test_status_returns_the_plain_incident_status():
+    assert Member4Records(fake_db(get_incident=lambda i: {"status": Color.RED})).status("i") == "red"
 
 
 def test_records_report_a_missing_database_module():
@@ -106,15 +157,57 @@ def test_records_report_a_missing_database_module():
         records.facts("i")
 
 
+# ---------------------------------------------------------------- Member 4's real database
+def test_against_the_real_sentinel_database(tmp_path):
+    pytest.importorskip("sqlalchemy")
+    db = pytest.importorskip("sentinel_database.db")
+    from contracts.enums import ApprovalDecision          # noqa: F401  (real contracts must be present)
+    db.configure_database(f"sqlite:///{(tmp_path / 'x.db').as_posix()}")
+    incident = "11111111-2222-3333-4444-555555555555"
+    alert = {"incident_id": incident, "service": "payment-worker", "alert_type": "SERVICE_DOWN", "severity": "high",
+             "description": "d", "observed_measurements": {}, "recent_deployment": None,
+             "related_to_incident_id": None, "timestamp": "2026-12-19T10:00:00Z"}
+    assert db.save_incident(alert) is None
+    db.save_agent_log(incident, "diagnoser", {"incident_id": incident, "root_cause": "WORKER_STOPPED",
+                      "confidence": 0.9, "evidence": ["e"], "investigation_history": ["Checked container"]},
+                      timestamp="2026-12-19T10:00:07Z")
+    db.save_agent_log(incident, "remediator", {"action": "restart_container", "target": "payment-worker"},
+                      timestamp="2026-12-19T10:00:09Z")
+    created = db.save_approval({"incident_id": incident, "action": "restart_container",
+                                "target": "payment-worker", "parameters": {}})
+    assert created["ok"]
+    records = Member4Records()
+    assert records.status(incident) == "DETECTED"
+    facts = records.facts(incident)
+    assert facts["root_cause_predicted"] == "WORKER_STOPPED" and facts["diagnosis_completed_timestamp"] == "2026-12-19T10:00:07.000Z"
+    assert facts["action_proposed"] == "restart_container" and facts["tool_call_count"] == 1 and facts["retry_count"] == 0
+    assert facts["approvals"][0]["status"] == "PENDING" and facts["approvals"][0]["decided_at"] is None
+    db.update_incident_status(incident, "ESCALATED")
+    db.save_escalation({"incident_id": incident, "reason": "retry limit"})
+    facts = records.facts(incident)
+    assert facts["escalated"] is True and facts["escalation_timestamp"].endswith("Z")
+    assert records.status(incident) == "ESCALATED"
+
+
 # ---------------------------------------------------------------- workflow adapter
+def test_workflow_calls_the_supervisor_entry_with_the_approach_name():
+    seen = []
+    adapter = WorkflowAdapter("SentinelOps", lambda alert, approach: seen.append((alert, approach)), to_alert=lambda a: ("obj", a["incident_id"]))
+    adapter.start_incident(ALERT)
+    assert wait_for(lambda: seen) and seen == [(("obj", ALERT["incident_id"]), "agentic")]
+    base = WorkflowAdapter("Baseline", lambda alert, approach: seen.append(approach), to_alert=lambda a: a)
+    base.start_incident(ALERT)
+    assert wait_for(lambda: len(seen) == 2) and seen[-1] == "baseline"
+
+
 def test_workflow_runs_entry_on_a_thread_once_per_incident():
     gate, calls = threading.Event(), []
 
-    def entry(alert):
+    def entry(alert, approach):
         calls.append(alert["incident_id"])
         gate.wait(5)
 
-    adapter = WorkflowAdapter("SentinelOps", entry)
+    adapter = WorkflowAdapter("SentinelOps", entry, to_alert=lambda a: a)
     adapter.start_incident(ALERT)
     adapter.start_incident(ALERT)                                  # the same incident never starts twice
     assert wait_for(lambda: calls) and adapter.status(ALERT["incident_id"]) == "running" and adapter.busy()
@@ -124,9 +217,9 @@ def test_workflow_runs_entry_on_a_thread_once_per_incident():
 
 
 def test_workflow_error_marks_failed_and_records_only_the_type():
-    def entry(alert):
+    def entry(alert, approach):
         raise RuntimeError("password=hunter2")
-    adapter = WorkflowAdapter("Baseline", entry)
+    adapter = WorkflowAdapter("Baseline", entry, to_alert=lambda a: a)
     adapter.start_incident(ALERT)
     assert wait_for(lambda: not adapter.busy())
     assert adapter.status(ALERT["incident_id"]) == "failed"
@@ -134,9 +227,28 @@ def test_workflow_error_marks_failed_and_records_only_the_type():
     assert notes == ["the approach stopped with an error (RuntimeError)"] and "hunter2" not in str(notes)
 
 
-def test_workflow_escalated_status_comes_from_the_records():
-    db = fake_db(get_incident=lambda i: {}, get_escalation_details=lambda i: {"escalated_at": "t"})
-    adapter = WorkflowAdapter("SentinelOps", lambda a: None, Member4Records(db))
+def test_invalid_alert_object_is_a_failure_of_that_incident_only():
+    def bad(alert):
+        raise ValueError("secret detail")
+    adapter = WorkflowAdapter("SentinelOps", lambda a, approach: None, to_alert=bad)
+    adapter.start_incident(ALERT)
+    assert wait_for(lambda: not adapter.busy())
+    assert adapter.status(ALERT["incident_id"]) == "failed"
+
+
+@pytest.mark.parametrize("stored, expected", [
+    ("RESOLVED", "finished"), ("ESCALATED", "escalated"), ("FAILED", "failed"),
+    ("PENDING_APPROVAL", "running"), ("INVESTIGATING", "running"), ("RECOVERING", "running"), ("DETECTED", "running")])
+def test_status_after_the_function_returned_follows_the_stored_incident_status(stored, expected):
+    db = fake_db(get_incident=lambda i: {"status": stored})
+    adapter = WorkflowAdapter("SentinelOps", lambda a, approach: None, Member4Records(db), to_alert=lambda a: a)
+    adapter.start_incident(ALERT)
+    assert wait_for(lambda: not adapter.busy())
+    assert adapter.status(ALERT["incident_id"]) == expected
+
+
+def test_status_falls_back_to_the_returned_status_when_nothing_is_stored():
+    adapter = WorkflowAdapter("SentinelOps", lambda a, approach: {"status": "ESCALATED"}, to_alert=lambda a: a)
     adapter.start_incident(ALERT)
     assert wait_for(lambda: not adapter.busy())
     assert adapter.status(ALERT["incident_id"]) == "escalated"
@@ -144,7 +256,7 @@ def test_workflow_escalated_status_comes_from_the_records():
 
 def test_workflow_unknown_incident_is_failed_and_updates_start_nothing():
     calls = []
-    adapter = WorkflowAdapter("SentinelOps", calls.append)
+    adapter = WorkflowAdapter("SentinelOps", lambda a, approach: calls.append(a))
     assert adapter.status("nope") == "failed"
     adapter.note_update(ALERT)
     assert calls == []
@@ -152,7 +264,7 @@ def test_workflow_unknown_incident_is_failed_and_updates_start_nothing():
 
 def test_workflow_ignores_incidents_after_shutdown():
     calls = []
-    adapter = WorkflowAdapter("SentinelOps", calls.append)
+    adapter = WorkflowAdapter("SentinelOps", lambda a, approach: calls.append(a), to_alert=lambda a: a)
     adapter.shutdown()
     adapter.start_incident(ALERT)
     time.sleep(0.05)
@@ -162,11 +274,18 @@ def test_workflow_ignores_incidents_after_shutdown():
 def test_workflow_collect_survives_a_missing_database():
     records = Member4Records()
     records.MODULE = "no_such_module_zz"
-    adapter = WorkflowAdapter("SentinelOps", lambda a: None, records)
+    adapter = WorkflowAdapter("SentinelOps", lambda a, approach: None, records, to_alert=lambda a: a)
     adapter.start_incident(ALERT)
     wait_for(lambda: not adapter.busy())
     assert adapter.collect(ALERT["incident_id"])["notes"] == ["no_such_module_zz is not importable"]
     assert adapter.status(ALERT["incident_id"]) == "finished"
+
+
+def test_collect_does_not_expect_a_diagnosis_from_the_baseline():
+    db = fake_db(get_incident=lambda i: {"status": "RESOLVED"}, list_agent_logs=lambda i: [])
+    for approach, notes in (("SentinelOps", ["no diagnosis was recorded by the approach"]), ("Baseline", [])):
+        adapter = WorkflowAdapter(approach, lambda a, approach: None, Member4Records(db), to_alert=lambda a: a)
+        assert adapter.collect("i")["notes"] == notes
 
 
 # ---------------------------------------------------------------- manual adapter
@@ -255,5 +374,7 @@ def test_build_adapter_choices(monkeypatch):
     monkeypatch.setenv(ap.BASELINE_ENV, "json:loads")
     assert ap.build_adapter("SentinelOps").approach == "SentinelOps"
     assert ap.build_adapter("Baseline").entry.__name__ == "loads"
+    monkeypatch.delenv(ap.BASELINE_ENV)
+    assert ap.build_adapter("Baseline").entry.__name__ == "dumps"          # same Supervisor entry, approach="baseline"
     with pytest.raises(ApproachUnavailable):
         ap.build_adapter("Human")

@@ -490,3 +490,54 @@ def test_recovery_time_is_the_monitors_close_time_not_when_the_harness_noticed(e
     env.build().run(["S4"], "r1")
     row = env.logger.read_rows()[0]
     assert row["total_recovery_time"] == 25.0
+
+
+# ---------------------------------------------------------------- background traffic
+class FakeTraffic:
+    def __init__(self, world, fail_start=False):
+        self.events, self.world, self.fail_start = [], world, fail_start
+
+    def start(self, run_id):
+        if self.fail_start:
+            raise RuntimeError("secret detail")
+        self.events.append(("start", run_id))
+        return {"run": run_id}
+
+    def stop(self, state):
+        self.events.append(("stop", state["run"]))
+
+
+def test_traffic_runs_around_the_whole_run_and_stops_after_the_reset(env):
+    happy_script(env)
+    env.traffic = FakeTraffic(env.world)
+    original = env.injector.reset
+
+    def reset(run_id):
+        env.traffic.events.append(("reset", run_id))
+        return original(run_id)
+    env.injector.reset = reset
+    runner = env.build()
+    runner.traffic = env.traffic
+    runner.run(["S4"], "r1")
+    assert env.traffic.events == [("start", "r1"), ("reset", "r1"), ("stop", "r1")]
+
+
+def test_traffic_is_stopped_even_when_the_run_is_refused(env):
+    env.health = {"all_healthy": True, "services": {}}
+    env.script[2] = [lambda mon: mon.on_alert({"incident_id": "dirty", "service": "redis", "alert_type": "SERVICE_DOWN",
+                                              "timestamp": "2026-12-19T10:00:00.000Z", "related_to_incident_id": None})]
+    env.traffic = FakeTraffic(env.world)
+    runner = env.build()
+    runner.traffic = env.traffic
+    with pytest.raises(HarnessError):
+        runner.run(["S4"], "r1")
+    assert env.traffic.events == [("start", "r1"), ("stop", "r1")]
+
+
+def test_traffic_that_cannot_start_stops_the_run_before_anything_is_injected(env):
+    runner = env.build()
+    runner.traffic = FakeTraffic(env.world, fail_start=True)
+    with pytest.raises(HarnessError) as exc:
+        runner.run(["S4"], "r1")
+    assert "secret" not in str(exc.value)
+    assert env.logger.read_rows() == []

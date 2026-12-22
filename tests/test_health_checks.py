@@ -7,8 +7,10 @@ import types
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from socketserver import ThreadingMixIn
 
+
 import pytest
 
+from monitor import api_probe
 from monitor import health_checks as hc
 from monitor import monitoring
 
@@ -37,6 +39,11 @@ def _env(monkeypatch):
     monkeypatch.setenv("POSTGRES_PASSWORD", "s3cr3t-pw-123")
     monkeypatch.setenv("POSTGRES_USER", "u")
     monkeypatch.setenv("POSTGRES_DB", "d")
+    # These tests use fake servers that only answer /health. A real .env may configure the login probe
+    # (API_PROBE_USER / API_PROBE_PASSWORD); keep it out of here. tests/test_api_probe.py covers the probe.
+    monkeypatch.delenv("API_PROBE_USER", raising=False)
+    monkeypatch.delenv("API_PROBE_PASSWORD", raising=False)
+    monkeypatch.setattr(api_probe, "_probe", None)
 
 
 # ---------------------------------------------------------------- fake servers
@@ -225,25 +232,39 @@ def test_worker_passed_test_transfer_is_healthy(container, monkeypatch):
     assert r["healthy"] is True and r["test_transfer"] == "passed"
 
 
-def _install_fake_transfer_module(monkeypatch, statuses):
-    seq = iter(statuses)
-    pkg = types.ModuleType("banking.services.health_check_transfer")
-    pkg.create_health_check_transfer = lambda: "t-1"
-    pkg.get_transfer_status = lambda tid: next(seq)
+def _install_fake_transfer_module(monkeypatch, result):
+    """Member 2's real function is banking.services.health_check.run_worker_health_check."""
+    pkg = types.ModuleType("banking.services.health_check")
+    seen = []
+    pkg.run_worker_health_check = lambda timeout_seconds=10.0, **kw: seen.append(timeout_seconds) or result
     for name in ("banking", "banking.services"):
         monkeypatch.setitem(sys.modules, name, types.ModuleType(name))
-    monkeypatch.setitem(sys.modules, "banking.services.health_check_transfer", pkg)
-    monkeypatch.setattr(hc.time, "sleep", lambda s: None)
+    monkeypatch.setitem(sys.modules, "banking.services.health_check", pkg)
+    return seen
 
 
-def test_worker_test_transfer_polls_until_successful(monkeypatch):
-    _install_fake_transfer_module(monkeypatch, ["pending", "pending", "successful"])
+def test_worker_test_transfer_passes_when_the_worker_processed_it(monkeypatch):
+    seen = _install_fake_transfer_module(monkeypatch, {"healthy": True, "status": "running"})
     assert hc._worker_test_transfer() == {"passed": True, "transfer_status": "successful"}
+    assert seen == [hc.TEST_TRANSFER_TIMEOUT]
 
 
-def test_worker_test_transfer_reports_failure(monkeypatch):
-    _install_fake_transfer_module(monkeypatch, ["failed"])
-    assert hc._worker_test_transfer()["passed"] is False
+@pytest.mark.parametrize("status", ["not_processing", "transfer_failed", "check_unavailable"])
+def test_worker_test_transfer_reports_her_failure_status(monkeypatch, status):
+    _install_fake_transfer_module(monkeypatch, {"healthy": False, "status": status})
+    assert hc._worker_test_transfer() == {"passed": False, "transfer_status": status}
+
+
+def test_worker_test_transfer_survives_an_exception(monkeypatch):
+    _install_fake_transfer_module(monkeypatch, None)
+    sys.modules["banking.services.health_check"].run_worker_health_check = lambda **kw: 1 / 0
+    result = hc._worker_test_transfer()
+    assert result["passed"] is False and result["transfer_status"] == "error"
+
+
+def test_worker_test_transfer_is_none_without_her_module(monkeypatch):
+    monkeypatch.setitem(sys.modules, "banking", None)
+    assert hc._worker_test_transfer() is None
 
 
 # ---------------------------------------------------------------- public API

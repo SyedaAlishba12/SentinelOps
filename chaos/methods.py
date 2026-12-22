@@ -6,17 +6,18 @@ the restricted record kept by the injector.
 Methods (the `method` field of a scenario):
   stop_container     docker stop / start of one of the four containers          (S1-S4)
   cpu_stress         a separate load process hitting the API from outside        (S5)
-  memory_leak_hook   redeploy the API image it already runs, with a hook switched on   (S6)
-  slow_query_hook    same, with the slow-query hook switched on                   (S8)
-  bad_deployment     redeploy the API from the second image version               (S7)
+  memory_leak_hook   Member 2's memory_leak hook, switched on at run time        (S6)
+  bad_deployment     redeploy the API from the second image version (1.1.0)      (S7)
+  slow_query_hook    Member 2's slow_query hook, switched on at run time         (S8)
   wrong_config_hook  write an incorrect but valid setting through Member 2's config module (S9)
 
-Redeploys go through executor.compose_ops.ComposeOps - the one narrow, fixed-command wrapper
-around `docker compose up -d --no-deps --no-build --pull never <service>` - so there is no second
-place that starts processes for Docker. Hooks are switched on by an environment variable that
-Compose passes to the API container (API_FAULT_HOOKS -> FAULT_HOOKS); switching them off is a
-redeploy of the same image without it. Because the image does not change, the Monitor's
-recent_deployment stays false for hook scenarios - only the bad-deployment scenario changes the image.
+Hooks are switched through banking.fault_hooks.controller (enable_hook / disable_hook), which stores
+the state in the banking database; the API container reads it (it needs FAULT_HOOKS_ENABLED=true,
+set in the compose file, and so does this host-side process). No container is recreated, so the
+image does not change and the Monitor's recent_deployment stays false for hook scenarios - only the
+bad-deployment scenario changes the image. The image redeploy goes through
+executor.compose_ops.ComposeOps, the one narrow, fixed-command wrapper around
+`docker compose up -d --no-deps --no-build --pull never <service>`.
 """
 from __future__ import annotations
 
@@ -30,18 +31,20 @@ from pathlib import Path
 
 from monitor import env
 
-HOOK_ENV_VARIABLE = "API_FAULT_HOOKS"           # Compose variable; the container sees FAULT_HOOKS
+HOOKS_MODULE = "banking.fault_hooks.controller"
 ALLOWED_HOOKS = frozenset({"memory_leak", "slow_query"})
 TAG_PATTERN = re.compile(r"[A-Za-z0-9_.\-]{1,64}")
 CONFIG_KEY_PATTERN = re.compile(r"[a-z][a-z0-9_.\-]{0,63}")
 NEUTRAL_CONFIG_SOURCE = "operator"               # same label an ordinary manual change would carry
 API = "banking-api"
 
-# Order in which one combined run is injected: image/hook changes first (they recreate the API),
-# then configuration, then container stops, and the load last so it hits a settled API.
-INJECTION_ORDER = {"bad_deployment": 0, "memory_leak_hook": 0, "slow_query_hook": 0,
+# Order in which one combined run is injected: the image change first (it recreates the API), then
+# hooks and configuration, then container stops, and the load last so it hits a settled API.
+INJECTION_ORDER = {"bad_deployment": 0, "memory_leak_hook": 1, "slow_query_hook": 1,
                    "wrong_config_hook": 1, "stop_container": 2, "cpu_stress": 3}
-DEPLOY_METHODS = frozenset({"bad_deployment", "memory_leak_hook", "slow_query_hook"})
+DEPLOY_METHODS = frozenset({"bad_deployment"})
+HOOK_FOR_METHOD = {"memory_leak_hook": "memory_leak", "slow_query_hook": "slow_query"}
+HOOK_METHODS = frozenset(HOOK_FOR_METHOD)
 
 
 class MethodError(Exception):
@@ -51,34 +54,30 @@ class MethodError(Exception):
 
 
 def combination_problem(chosen) -> tuple[str, str] | None:
-    """(error_code, message) if two scenarios in one run cannot coexist, else None."""
+    """(error_code, message) if two scenarios in one run cannot coexist, else None.
+
+    A row in results.csv has ONE root cause per affected service, so two faults on the same service
+    are refused; the one exception is load (S5), which can be added to any fault.
+    """
     for i, a in enumerate(chosen):
         for b in chosen[i + 1:]:
+            if a.target == b.target and "cpu_stress" not in (a.method, b.method):
+                return "TARGET_CONFLICT", "Two faults on the same service cannot share one run."
             if "stop_container" in (a.method, b.method) and a.target == b.target:
                 return "TARGET_CONFLICT", "A stopped service cannot also be given another fault."
-            if a.method in DEPLOY_METHODS and b.method in DEPLOY_METHODS:
-                return "TARGET_CONFLICT", "Two scenarios in one run cannot both redeploy the same service."
             if a.method == b.method and a.method != "stop_container":
                 return "TARGET_CONFLICT", "The same kind of fault cannot be injected twice in one run."
-            if {a.method, b.method} == {"bad_deployment", "wrong_config_hook"}:
-                return "INCOMPATIBLE_SCENARIOS", "These scenarios cannot be combined in one run."
     return None
 
 
 # ---------------------------------------------------------------- redeploy (hooks / image version)
 class FaultDeployer:
-    """Recreates banking-api through Compose with a chosen image tag and hook list."""
+    """Recreates banking-api through Compose with a chosen image tag (nothing else changes)."""
 
-    def __init__(self, compose=None, runner=subprocess.run, image_lookup=None):
+    def __init__(self, compose=None, image_lookup=None):
         from executor.compose_ops import ComposeOps
 
-        self._env_for_hooks: dict[str, str] = {}
-
-        def runner_with_hooks(command, **kwargs):
-            kwargs["env"] = {**kwargs.get("env", os.environ), HOOK_ENV_VARIABLE: self._env_for_hooks[HOOK_ENV_VARIABLE]}
-            return runner(command, **kwargs)
-
-        self.compose = compose or ComposeOps(runner=runner_with_hooks)
+        self.compose = compose or ComposeOps()
         self._image_lookup = image_lookup or _docker_image_exists
 
     def known_good_tag(self) -> str:
@@ -89,13 +88,9 @@ class FaultDeployer:
             return False
         return bool(self._image_lookup(f"sentinelops/banking-api:{tag}"))
 
-    def deploy(self, tag: str, hooks: list[str]) -> None:
+    def deploy(self, tag: str) -> None:
         if not TAG_PATTERN.fullmatch(tag or ""):
             raise MethodError("INVALID_TAG", "Invalid image version.")
-        bad = [h for h in hooks if h not in ALLOWED_HOOKS]
-        if bad:
-            raise MethodError("INVALID_HOOK", "Unknown hook.")
-        self._env_for_hooks[HOOK_ENV_VARIABLE] = ",".join(sorted(hooks))
         ok, message = self.compose.deploy(API, tag)
         if not ok:
             raise MethodError("DEPLOY_FAILED", message)
@@ -113,6 +108,45 @@ def _docker_image_exists(reference: str) -> bool:
             return False
     except Exception:
         return False
+
+
+# ---------------------------------------------------------------- application hooks (Member 2)
+class HookController:
+    """Switches Member 2's fault hooks through her controller module (fail closed, generic errors)."""
+
+    def _module(self):
+        env.ensure_host_database_url()
+        os.environ["FAULT_HOOKS_ENABLED"] = "true"       # this host-side process only; the API gets it from compose
+        try:
+            module = importlib.import_module(HOOKS_MODULE)
+        except ImportError:
+            raise MethodError("HOOKS_UNAVAILABLE", "The fault hooks are not available.") from None
+        for name in ("enable_hook", "disable_hook", "get_hook_status"):
+            if not callable(getattr(module, name, None)):
+                raise MethodError("HOOKS_UNAVAILABLE", "The fault hooks are incomplete.")
+        return module
+
+    @staticmethod
+    def _ok(result) -> bool:
+        return isinstance(result, dict) and result.get("ok") is True
+
+    def preflight(self, hook: str) -> None:
+        if hook not in ALLOWED_HOOKS:
+            raise MethodError("INVALID_HOOK", "Unknown hook.")
+        if not self._ok(self._module().get_hook_status()):
+            raise MethodError("HOOKS_UNAVAILABLE", "The fault hooks cannot be reached.")
+
+    def enable(self, hook: str, params: dict) -> None:
+        if hook not in ALLOWED_HOOKS:
+            raise MethodError("INVALID_HOOK", "Unknown hook.")
+        if not self._ok(self._module().enable_hook(hook, dict(params))):
+            raise MethodError("HOOK_ENABLE_FAILED", "The fault hook could not be switched on.")
+
+    def disable(self, hook: str) -> None:
+        if hook not in ALLOWED_HOOKS:
+            raise MethodError("INVALID_HOOK", "Unknown hook.")
+        if not self._ok(self._module().disable_hook(hook)):
+            raise MethodError("HOOK_DISABLE_FAILED", "The fault hook could not be switched off.")
 
 
 # ---------------------------------------------------------------- load process
@@ -158,7 +192,7 @@ class ConfigFaults:
             module = importlib.import_module(env.CONFIG_MODULE)
         except ImportError:
             raise MethodError("CONFIG_SERVICE_UNAVAILABLE", "Configuration service is not available.") from None
-        for name in ("inspect_configuration", "set_config_value", "restore_config_version"):
+        for name in ("inspect_configuration", "set_config", "restore_config_version"):
             if not callable(getattr(module, name, None)):
                 raise MethodError("CONFIG_SERVICE_UNAVAILABLE", "Configuration service is incomplete.")
         return module
@@ -180,7 +214,7 @@ class ConfigFaults:
         return version
 
     def apply(self, key: str, value) -> None:
-        result = self._module().set_config_value(key, value, NEUTRAL_CONFIG_SOURCE)
+        result = self._module().set_config(key, value, NEUTRAL_CONFIG_SOURCE)
         if not self._ok(result):
             raise MethodError("CONFIG_WRITE_FAILED", "The configuration change was refused.")
 
@@ -211,8 +245,10 @@ def _find_version(result: dict, key: str) -> int | None:
 
 # ---------------------------------------------------------------- dispatcher
 class MethodRunner:
-    def __init__(self, docker, deployer: FaultDeployer, load: LoadController, config: ConfigFaults):
+    def __init__(self, docker, deployer: FaultDeployer, load: LoadController, config: ConfigFaults,
+                 hooks: HookController | None = None):
         self.docker, self.deployer, self.load, self.config = docker, deployer, load, config
+        self.hooks = hooks or HookController()
 
     # -- checks that must pass BEFORE anything is touched -------------
     def preflight(self, scenario) -> dict:
@@ -223,6 +259,9 @@ class MethodRunner:
             if not self.deployer.image_exists(tag):
                 raise MethodError("IMAGE_MISSING", "The required image version has not been built yet.")
             return {"tag": tag}
+        if method in HOOK_METHODS:
+            self.hooks.preflight(scenario.params["hook"])
+            return {}
         if method == "wrong_config_hook":
             key, value = self._config_fault(scenario)
             return {"key": key, "value": value, "previous_version": self.config.current_version(key)}
@@ -256,11 +295,11 @@ class MethodRunner:
         if method == "cpu_stress":
             p = scenario.params
             return self.load.start(run_id, p["threads"], p["path"], p["seconds"])
-        if method in ("memory_leak_hook", "slow_query_hook"):
-            self.deployer.deploy(self.deployer.known_good_tag(), [scenario.params["hook"]])
-            return {}
+        if method in HOOK_METHODS:
+            self.hooks.enable(scenario.params["hook"], scenario.params.get("params", {}))
+            return {"hook": scenario.params["hook"]}
         if method == "bad_deployment":
-            self.deployer.deploy(prepared["tag"], [])
+            self.deployer.deploy(prepared["tag"])
             return {"tag": prepared["tag"]}
         if method == "wrong_config_hook":
             self.config.apply(prepared["key"], prepared["value"])
@@ -275,7 +314,9 @@ class MethodRunner:
                 self.docker.start(item["target"])
         elif method == "cpu_stress":
             self.load.stop(state)
+        elif method in HOOK_METHODS:
+            self.hooks.disable(HOOK_FOR_METHOD[method])
         elif method in DEPLOY_METHODS:
-            self.deployer.deploy(self.deployer.known_good_tag(), [])
+            self.deployer.deploy(self.deployer.known_good_tag())
         elif method == "wrong_config_hook":
             self.config.restore(state["key"], state["previous_version"])

@@ -1,0 +1,64 @@
+{
+  "config": {
+    "approver_delay": 5.0,
+    "poll_interval": 5.0,
+    "run_timeout": 600.0,
+    "scenario_parameters": {
+      "S1": {},
+      "S2": {},
+      "S3": {},
+      "S4": {},
+      "S5": {
+        "path": "/health",
+        "seconds": 900,
+        "threads": 6
+      },
+      "S6": {
+        "hook": "memory_leak",
+        "params": {
+          "max_mb": 380,
+          "step_mb": 20
+        }
+      },
+      "S7": {
+        "tag": "1.1.0"
+      },
+      "S8": {
+        "hook": "slow_query",
+        "params": {
+          "delay_ms": 2500,
+          "query": "transaction_history"
+        }
+      },
+      "S9": {
+        "key": "request_concurrency_limit",
+        "value": 1
+      }
+    },
+    "settle_grace": 30.0,
+    "thresholds": {
+      "cooldown_seconds": 60.0,
+      "cpu_percent": 80.0,
+      "deployment_window_seconds": 600.0,
+      "error_rate": 0.2,
+      "latency_ms": 1000.0,
+      "memory_percent": 85.0,
+      "min_error_samples": 5,
+      "recovery_clean_polls": 3,
+      "required_polls": {
+        "ERROR_RATE_HIGH": 3,
+        "HEALTH_CHECK_FAILING": 3,
+        "HIGH_CPU": 3,
+        "HIGH_LATENCY": 3,
+        "HIGH_MEMORY": 3,
+        "SERVICE_DOWN": 2
+      }
+    },
+    "traffic": {
+      "clients": 10,
+      "think_seconds": 1.0
+    },
+    "warmup_polls": 2
+  },
+  "fingerprint": "06fcc50e696f"
+}

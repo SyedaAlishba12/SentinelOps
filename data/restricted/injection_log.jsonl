@@ -1,0 +1,3 @@
+{"timestamp": "2026-12-20T09:59:16.342Z", "event": "inject_started", "run_id": "run-b4e6f03ba644", "scenario_ids": ["S4"]}
+{"timestamp": "2026-12-20T09:59:19.959Z", "event": "injected", "run_id": "run-b4e6f03ba644", "scenario_ids": ["S4"]}
+{"timestamp": "2026-12-20T10:00:01.516Z", "event": "reset", "run_id": "run-b4e6f03ba644"}

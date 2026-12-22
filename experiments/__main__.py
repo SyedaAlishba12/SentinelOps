@@ -2,7 +2,11 @@
 
     python -m experiments plan   [--approaches Baseline SentinelOps Manual] [--include-holdout] [--combo S3,S4]
     python -m experiments status [--include-holdout]
+    python -m experiments check                        (is everything in place?)
+    python -m experiments calibrate idle [--polls 24]
+    python -m experiments calibrate scenario S5 [--timeout 300] [--include-holdout]
     python -m experiments freeze                       (once, before the first run)
+    python -m experiments report [--charts]            (summary.csv / summary.md from results.csv)
     python -m experiments run --approach SentinelOps [--scenarios S1 S2 ...] [--repeat 5] [--combo S3,S4]
                               [--include-holdout] [--limit N]
 
@@ -33,6 +37,15 @@ def _parse(argv):
     common(sub.add_parser("plan"))
     common(sub.add_parser("status"))
     sub.add_parser("freeze")
+    sub.add_parser("check")
+    rep = sub.add_parser("report")
+    rep.add_argument("--charts", action="store_true")
+    cal = sub.add_parser("calibrate")
+    cal.add_argument("what", choices=["idle", "scenario"])
+    cal.add_argument("scenario", nargs="?")
+    cal.add_argument("--polls", type=int, default=24)
+    cal.add_argument("--timeout", type=float, default=300.0)
+    cal.add_argument("--include-holdout", action="store_true")
     run = sub.add_parser("run")
     common(run)
     run.add_argument("--approach", required=True, choices=planning.APPROACHES)
@@ -58,12 +71,85 @@ def _print_progress(plan, rows) -> None:
     print(f"Planned: {t['total']} runs ({t['automated']} automated, {t['manual']} manual); done: {done}.")
 
 
+def _calibrate(args) -> int:
+    from experiments import calibrate, wiring
+    from monitor.alerts import Thresholds
+    from monitor.runner import Monitor, ObservationCollector
+
+    recorder = calibrate.RecordingCollector(ObservationCollector())
+    traffic = wiring.TrafficController(wiring.Path("data") / "runs")
+    state = None
+    try:
+        problem = wiring.probe_user_can_log_in()
+        if problem:
+            print("Not ready:", problem)
+            return 2
+        state = traffic.start("calibration")
+        print("Background traffic started.")
+        if args.what == "idle":
+            report = calibrate.idle_check(recorder, Thresholds(), polls=args.polls)
+        else:
+            if not args.scenario:
+                print("Name a scenario, e.g. calibrate scenario S5")
+                return 2
+            from chaos.injector import ChaosInjector
+            monitor = Monitor(lambda a: None, collector=recorder, state_file="data/calibration/monitor_state.json")
+            wiring.seed_deployment_state(wiring.Path("data/calibration/monitor_state.json"))
+            report = calibrate.scenario_check(ChaosInjector(), monitor, recorder, args.scenario, timeout=args.timeout,
+                                              include_holdout=args.include_holdout)
+    except ValueError as exc:
+        print("Error:", exc)
+        return 2
+    finally:
+        if state:
+            traffic.stop(state)
+    path = calibrate.save_report(report)
+    print(calibrate_summary(report))
+    print("Saved", path)
+    return 0
+
+
+def calibrate_summary(report: dict) -> str:
+    if report["kind"] == "idle":
+        lines = [f"Idle check over {report['polls']} polls."]
+        for service, e in report["summary"].items():
+            cpu, mem = e["cpu_percent"], e["memory_percent"]
+            lines.append(f"  {service:<15} cpu max {cpu and cpu['max']}  memory max {mem and mem['max']} %")
+            if "latency_ms" in e:
+                lines.append(f"  {'':<15} latency max {e['latency_ms'] and e['latency_ms']['max']} ms  "
+                             f"error rate max {e['error_rate'] and e['error_rate']['max']}")
+        lines += ["WARNING: " + w for w in report["warnings"]] or ["No warnings: the healthy system stays clear of the thresholds."]
+        return "\n".join(lines)
+    alerts = ", ".join(f"{a['alert_type']} on {a['service']} at {a['seconds_after_injection']} s" for a in report["alerts"])
+    return (f"{report['scenario_id']}: " + (alerts or "no alert") +
+            f"\nexpected symptom seen: {report['expected_symptom_seen']}; timed out: {report['timed_out']}; "
+            f"reset ok: {report['reset_ok']}")
+
+
 def main(argv=None) -> int:
     args = _parse(argv)
     if args.cmd == "freeze":
         from experiments import wiring
         print("Frozen. Fingerprint:", frozen_config.freeze(wiring.frozen_config_for("SentinelOps")))
         return 0
+    if args.cmd == "check":
+        from experiments import doctor
+        return doctor.run_checks(doctor.default_checks())
+    if args.cmd == "report":
+        from experiments import report
+        rows = ExperimentLogger().read_rows()
+        if not rows:
+            print("results.csv has no rows yet.")
+            return 0
+        summary = report.summarise(rows)
+        charts = report.write_charts(summary) if args.charts else []
+        if args.charts and not charts:
+            print("No charts written: install matplotlib (pip install matplotlib).")
+        for path in report.write_outputs(summary) + charts:
+            print("wrote", path)
+        return 0
+    if args.cmd == "calibrate":
+        return _calibrate(args)
     try:
         plan = selected_plan(args)
     except ValueError as exc:

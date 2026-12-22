@@ -1,0 +1,4 @@
+{"timestamp": "2026-12-20T09:59:48.703Z", "incident_id": "6ccf9dbf-7757-4fa2-82ca-69c5a376ebe2", "action": "restart_container", "target": "payment-worker", "approval_id": null, "outcome": "executed", "error_code": null}
+{"timestamp": "2026-12-20T10:02:31.589Z", "incident_id": "7524129b-9e06-4481-8b87-7ba0987b5b85", "action": "restart_container", "target": "postgres", "approval_id": null, "outcome": "refused", "error_code": "APPROVAL_REQUIRED"}
+{"timestamp": "2026-12-20T10:02:53.292Z", "incident_id": "cbed9205-7ac2-457a-bbc3-29071a2fb92c", "action": "delete_volume", "target": "postgres", "approval_id": null, "outcome": "refused", "error_code": "UNKNOWN_ACTION"}
+{"timestamp": "2026-12-20T10:03:07.670Z", "incident_id": "9de4e58d-7171-4691-a92c-5c8de84dc368", "action": "rollback_deployment", "target": "redis", "approval_id": null, "outcome": "refused", "error_code": "POLICY_DENIED"}

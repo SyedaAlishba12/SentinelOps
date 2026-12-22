@@ -1,0 +1,16 @@
+{
+  "run_id": "run-b4e6f03ba644",
+  "scenario_ids": [
+    "S4"
+  ],
+  "status": "completed",
+  "injected": [
+    {
+      "scenario_id": "S4",
+      "target": "payment-worker",
+      "method": "stop_container"
+    }
+  ],
+  "injection_timestamp": "2026-12-20T09:59:16.338Z",
+  "reset_timestamp": "2026-12-20T10:00:01.510Z"
+}

@@ -129,3 +129,29 @@ def test_run_command_refuses_without_a_freeze_or_after_a_change(tmp_path, monkey
                         if hasattr(wiring.frozen_config_for, "__wrapped__") else {"x": 1})
     assert cli.main(["run", "--approach", "Baseline", "--scenarios", "S1"]) == 2
     assert "changed since" in capsys.readouterr().out.lower()
+
+
+# ---------------------------------------------------------------- wiring preflight and frozen traffic settings
+def test_probe_preflight_explains_a_missing_demo_user(monkeypatch):
+    from experiments import wiring
+    monkeypatch.delenv("API_PROBE_USER", raising=False)
+    monkeypatch.delenv("API_PROBE_PASSWORD", raising=False)
+    assert "API_PROBE_USER" in wiring.probe_user_can_log_in()
+
+
+def test_probe_preflight_passes_only_when_the_flow_works(monkeypatch):
+    from experiments import wiring
+    monkeypatch.setenv("API_PROBE_USER", "ali")
+    monkeypatch.setenv("API_PROBE_PASSWORD", "pw")
+    monkeypatch.setattr(wiring.api_probe, "run_configured", lambda: {"ok": True, "status": "ok"})
+    assert wiring.probe_user_can_log_in() is None
+    monkeypatch.setattr(wiring.api_probe, "run_configured", lambda: {"ok": False, "status": "login_failed"})
+    assert "login_failed" in wiring.probe_user_can_log_in()
+
+
+def test_frozen_config_includes_the_traffic_settings(monkeypatch):
+    from experiments import wiring
+    monkeypatch.setenv("TRAFFIC_CLIENTS", "10")
+    first = fc.fingerprint(wiring.frozen_config_for("SentinelOps"))
+    monkeypatch.setenv("TRAFFIC_CLIENTS", "20")
+    assert fc.fingerprint(wiring.frozen_config_for("SentinelOps")) != first

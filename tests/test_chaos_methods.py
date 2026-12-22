@@ -49,10 +49,27 @@ class FakeDeployer:
     def image_exists(self, tag):
         return tag in self.images
 
-    def deploy(self, tag, hooks):
-        self.events.append(("deploy", tag, tuple(hooks)))
+    def deploy(self, tag):
+        self.events.append(("deploy", tag))
         if self.fail:
             raise MethodError("DEPLOY_FAILED", "boom")
+
+
+class FakeHooks:
+    def __init__(self, events):
+        self.events, self.fail_enable, self.available = events, False, True
+
+    def preflight(self, hook):
+        if not self.available:
+            raise MethodError("HOOKS_UNAVAILABLE", "x")
+
+    def enable(self, hook, params):
+        self.events.append(("hook_on", hook, params))
+        if self.fail_enable:
+            raise MethodError("HOOK_ENABLE_FAILED", "x")
+
+    def disable(self, hook):
+        self.events.append(("hook_off", hook))
 
 
 class FakeLoad:
@@ -94,7 +111,8 @@ def world(tmp_path, monkeypatch):
         monkeypatch.delenv(name, raising=False)
     events = []
     docker, deployer, load, config = FakeDocker(events), FakeDeployer(events), FakeLoad(events), FakeConfig(events)
-    ctx = types.SimpleNamespace(events=events, docker=docker, deployer=deployer, load=load, config=config,
+    hooks = FakeHooks(events)
+    ctx = types.SimpleNamespace(events=events, docker=docker, deployer=deployer, load=load, config=config, hooks=hooks,
                                 created_at=NOW - timedelta(minutes=30))
 
     def state_provider(name):
@@ -104,7 +122,7 @@ def world(tmp_path, monkeypatch):
     chaos = ChaosInjector(docker=docker, restricted_dir=tmp_path / "restricted", state_provider=state_provider,
                           health_provider=lambda: {"all_healthy": all(docker.running.values())},
                           reset_timeout=10, poll_seconds=1, sleep=lambda s: None, monotonic=lambda: 0.0,
-                          deployer=deployer, load=load, config=config, now=lambda: NOW)
+                          deployer=deployer, load=load, config=config, hooks=hooks, now=lambda: NOW)
     ctx.chaos, ctx.tmp = chaos, tmp_path
     return ctx
 
@@ -128,20 +146,36 @@ def test_load_failure_aborts_cleanly(world):
 
 
 # ---------------------------------------------------------------- S6 / S8 hooks
-@pytest.mark.parametrize("sid, hook", [("S6", "memory_leak"), ("S8", "slow_query")])
-def test_hook_scenarios_redeploy_same_image_with_hook_then_without(world, sid, hook):
+@pytest.mark.parametrize("sid, hook, params", [
+    ("S6", "memory_leak", {"max_mb": 380, "step_mb": 20}),
+    ("S8", "slow_query", {"query": "transaction_history", "delay_ms": 2500})])
+def test_hook_scenarios_switch_the_hook_and_touch_no_container(world, sid, hook, params):
     assert world.chaos.inject(sid, "r1")["ok"] is True
-    assert world.events == [("deploy", "1.0.0", (hook,))]            # SAME known-good image, hook on
+    assert world.events == [("hook_on", hook, params)]
     assert world.chaos.reset("r1")["reset"] is True
-    assert world.events[-1] == ("deploy", "1.0.0", ())               # hook off, still the same image
+    assert world.events[-1] == ("hook_off", hook)
+    assert not [e for e in world.events if e[0] in ("deploy", "stop", "start")]     # same image, no restart
 
 
-def test_hook_deploy_failure_rolls_back(world):
-    world.deployer.fail = True
+def test_unreachable_hooks_touch_nothing(world):
+    world.hooks.available = False
+    assert world.chaos.inject("S6", "r1")["error_code"] == "HOOKS_UNAVAILABLE"
+    assert world.events == [] and world.chaos.status()["active"] is False
+
+
+def test_hook_failure_is_rolled_back_by_switching_it_off_again(world):
+    world.hooks.fail_enable = True
     assert world.chaos.inject("S6", "r1")["error_code"] == "INJECTION_FAILED"
     assert world.chaos.status()["active"] is False
-    # the failed redeploy may have half-worked, so the known-good deployment is restored anyway
-    assert world.events == [("deploy", "1.0.0", ("memory_leak",)), ("deploy", "1.0.0", ())]
+    assert world.events == [("hook_on", "memory_leak", {"max_mb": 380, "step_mb": 20}), ("hook_off", "memory_leak")]
+
+
+def test_hook_parameters_stay_inside_member_2s_documented_ranges():
+    from chaos.scenarios import SCENARIOS
+    leak, slow = SCENARIOS["S6"].params["params"], SCENARIOS["S8"].params["params"]
+    assert 10 <= leak["max_mb"] <= 512 and 1 <= leak["step_mb"] <= 50
+    assert slow["query"] in ("transaction_history", "account_lookup", "readiness_check")
+    assert 100 <= slow["delay_ms"] <= 10_000
 
 
 # ---------------------------------------------------------------- S7 bad deployment
@@ -154,16 +188,16 @@ def test_bad_deployment_needs_the_image_first(world):
 
 def test_bad_deployment_deploys_second_version_and_reset_restores_known_good(world):
     assert world.chaos.inject("S7", "r1")["ok"] is True
-    assert world.events == [("deploy", "1.1.0", ())]
+    assert world.events == [("deploy", "1.1.0")]
     world.chaos.reset("r1")
-    assert world.events[-1] == ("deploy", "1.0.0", ())
+    assert world.events[-1] == ("deploy", "1.0.0")
 
 
 def test_faulty_tag_can_be_overridden_by_environment(world, monkeypatch):
     monkeypatch.setenv("FAULTY_API_TAG", "1.2.0")
     world.deployer.images.add("1.2.0")
     world.chaos.inject("S7", "r1")
-    assert world.events == [("deploy", "1.2.0", ())]
+    assert world.events == [("deploy", "1.2.0")]
 
 
 def test_invalid_faulty_tag_environment_is_refused(world, monkeypatch):
@@ -174,9 +208,9 @@ def test_invalid_faulty_tag_environment_is_refused(world, monkeypatch):
 # ---------------------------------------------------------------- S9 wrong configuration
 def test_wrong_config_applies_setting_and_reset_restores_previous_version(world):
     assert world.chaos.inject("S9", "r1")["ok"] is True
-    assert world.events == [("config_set", "db_pool_size", 1)]
+    assert world.events == [("config_set", "request_concurrency_limit", 1)]
     world.chaos.reset("r1")
-    assert world.events[-1] == ("config_restore", "db_pool_size", 3)
+    assert world.events[-1] == ("config_restore", "request_concurrency_limit", 3)
 
 
 def test_wrong_config_refused_when_api_was_created_recently(world):
@@ -229,11 +263,11 @@ def test_failed_config_restore_keeps_run_active_and_retry_works(world):
 # ---------------------------------------------------------------- combined runs
 def test_slow_query_while_api_is_under_load(world):
     assert world.chaos.inject(["S5", "S8"], "r1")["ok"] is True
-    # hook (recreates the API) first, load last - whatever order the caller listed them in
-    assert [e[0] for e in world.events] == ["deploy", "load_start"]
+    # hook first, load last - whatever order the caller listed them in
+    assert [e[0] for e in world.events] == ["hook_on", "load_start"]
     world.events.clear()
     world.chaos.reset("r1")
-    assert [e[0] for e in world.events] == ["load_stop", "deploy"]            # load stopped before the redeploy
+    assert [e[0] for e in world.events] == ["load_stop", "hook_off"]          # load stopped before the hook is lifted
 
 
 def test_worker_stopped_plus_redis_still_works(world):
@@ -250,10 +284,11 @@ def test_cpu_load_and_database_stop_combine(world):
     (["S1", "S5"], "TARGET_CONFLICT"),       # load needs a running API
     (["S1", "S6"], "TARGET_CONFLICT"),
     (["S1", "S9"], "TARGET_CONFLICT"),
-    (["S6", "S8"], "TARGET_CONFLICT"),       # both redeploy the API
+    (["S6", "S8"], "TARGET_CONFLICT"),       # two faults on the API
     (["S6", "S7"], "TARGET_CONFLICT"),
     (["S7", "S8"], "TARGET_CONFLICT"),
-    (["S7", "S9"], "INCOMPATIBLE_SCENARIOS"),
+    (["S7", "S9"], "TARGET_CONFLICT"),       # two faults on one service share one root cause per row
+    (["S6", "S9"], "TARGET_CONFLICT"),
 ])
 def test_incompatible_combinations_are_refused_before_anything_happens(world, ids, code):
     assert world.chaos.inject(ids, "r1")["error_code"] == code
@@ -264,7 +299,8 @@ def test_half_done_combined_run_is_rolled_back_including_the_hook(world):
     world.load.fail = True
     r = world.chaos.inject(["S8", "S5"], "r1")
     assert r["error_code"] == "INJECTION_FAILED"
-    assert world.events == [("deploy", "1.0.0", ("slow_query",)), ("deploy", "1.0.0", ())]
+    assert world.events == [("hook_on", "slow_query", {"query": "transaction_history", "delay_ms": 2500}),
+                            ("hook_off", "slow_query")]
 
 
 def test_reset_after_a_process_restart_still_undoes_everything(world, tmp_path):
@@ -291,7 +327,7 @@ def test_nothing_reveals_the_scenario_to_the_outside(world):
 def test_restricted_record_keeps_the_state_needed_to_undo(world):
     world.chaos.inject("S9", "r1")
     run = world.chaos.store.load_run("r1")
-    assert run["injected"][0]["state"] == {"key": "db_pool_size", "previous_version": 3}
+    assert run["injected"][0]["state"] == {"key": "request_concurrency_limit", "previous_version": 3}
 
 
 # ---------------------------------------------------------------- FaultDeployer (real class, fake runner)
@@ -310,57 +346,120 @@ def clean_env(monkeypatch):
         monkeypatch.delenv(name, raising=False)
 
 
-def test_deployer_uses_the_fixed_compose_command_with_hooks_in_the_environment(clean_env):
+def make_deployer(run, **kw):
+    from executor.compose_ops import ComposeOps
+    return FaultDeployer(compose=ComposeOps(runner=run), **kw)
+
+
+def test_deployer_uses_the_fixed_compose_command(clean_env):
     run = Recorder()
-    FaultDeployer(runner=run).deploy("1.0.0", ["slow_query"])
+    make_deployer(run).deploy("1.1.0")
     command, kwargs = run.calls[0]
     assert command[:2] == ["docker", "compose"] and command[-1] == "banking-api"
     assert "--no-deps" in command and "--no-build" in command and "never" in command
     assert not {"down", "rm", "-v", "--volumes", "--build", "kill"} & set(command)
-    assert kwargs["shell"] is False
-    assert kwargs["env"]["API_FAULT_HOOKS"] == "slow_query" and kwargs["env"]["API_IMAGE_TAG"] == "1.0.0"
-
-
-def test_deployer_empty_hooks_clear_the_variable(clean_env, monkeypatch):
-    monkeypatch.setenv("API_FAULT_HOOKS", "memory_leak")             # stale value in the process environment
-    run = Recorder()
-    FaultDeployer(runner=run).deploy("1.0.0", [])
-    assert run.calls[0][1]["env"]["API_FAULT_HOOKS"] == ""
-
-
-@pytest.mark.parametrize("hooks", [["rm -rf"], ["memory_leak", "nope"], ["a,b"]])
-def test_deployer_rejects_unknown_hooks(clean_env, hooks):
-    run = Recorder()
-    with pytest.raises(MethodError) as exc:
-        FaultDeployer(runner=run).deploy("1.0.0", hooks)
-    assert exc.value.code == "INVALID_HOOK" and run.calls == []
+    assert kwargs["shell"] is False and kwargs["env"]["API_IMAGE_TAG"] == "1.1.0"
+    assert "API_FAULT_HOOKS" not in kwargs["env"]                     # hooks are no longer passed by environment
 
 
 @pytest.mark.parametrize("tag", ["", "1.0.0 && x", "a/b", "x" * 80])
 def test_deployer_rejects_bad_tags(clean_env, tag):
     run = Recorder()
     with pytest.raises(MethodError):
-        FaultDeployer(runner=run).deploy(tag, [])
+        make_deployer(run).deploy(tag)
     assert run.calls == []
 
 
 def test_deployer_reports_compose_failure(clean_env):
     with pytest.raises(MethodError) as exc:
-        FaultDeployer(runner=Recorder(code=1)).deploy("1.0.0", [])
+        make_deployer(Recorder(code=1)).deploy("1.0.0")
     assert exc.value.code == "DEPLOY_FAILED"
 
 
 def test_deployer_known_good_tag_follows_configuration(clean_env, monkeypatch):
-    assert FaultDeployer(runner=Recorder()).known_good_tag() == "1.0.0"
+    assert make_deployer(Recorder()).known_good_tag() == "1.0.0"
     monkeypatch.setenv("KNOWN_GOOD_API_TAG", "1.0.1")
-    assert FaultDeployer(runner=Recorder()).known_good_tag() == "1.0.1"
+    assert make_deployer(Recorder()).known_good_tag() == "1.0.1"
 
 
 def test_image_exists_validates_tag_and_uses_lookup(clean_env):
     seen = []
-    d = FaultDeployer(runner=Recorder(), image_lookup=lambda ref: seen.append(ref) or True)
+    d = make_deployer(Recorder(), image_lookup=lambda ref: seen.append(ref) or True)
     assert d.image_exists("1.1.0") is True and seen == ["sentinelops/banking-api:1.1.0"]
     assert d.image_exists("bad tag") is False and len(seen) == 1
+
+
+# ---------------------------------------------------------------- HookController (real class, fake module)
+def install_hooks(monkeypatch, **functions):
+    mod = types.ModuleType("fake_hooks_mod")
+    for name, fn in functions.items():
+        setattr(mod, name, fn)
+    monkeypatch.setitem(sys.modules, "fake_hooks_mod", mod)
+    monkeypatch.setattr(meth, "HOOKS_MODULE", "fake_hooks_mod")
+    monkeypatch.setattr(meth.env, "ensure_host_database_url", lambda: None)
+    monkeypatch.delenv("FAULT_HOOKS_ENABLED", raising=False)
+    return mod
+
+
+HOOK_FULL = dict(enable_hook=lambda h, p: {"ok": True}, disable_hook=lambda h: {"ok": True},
+                 get_hook_status=lambda: {"ok": True, "hooks": {}})
+
+
+def test_hook_controller_passes_name_and_parameters_to_member_2s_module(monkeypatch):
+    seen = []
+    install_hooks(monkeypatch, **{**HOOK_FULL, "enable_hook": lambda h, p: seen.append((h, p)) or {"ok": True}})
+    meth.HookController().enable("slow_query", {"query": "transaction_history", "delay_ms": 2500})
+    assert seen == [("slow_query", {"query": "transaction_history", "delay_ms": 2500})]
+    assert os.environ["FAULT_HOOKS_ENABLED"] == "true"                # the host-side process needs it too
+    monkeypatch.delenv("FAULT_HOOKS_ENABLED")
+
+
+def test_hook_controller_disable_and_preflight(monkeypatch):
+    seen = []
+    install_hooks(monkeypatch, **{**HOOK_FULL, "disable_hook": lambda h: seen.append(h) or {"ok": True}})
+    hc = meth.HookController()
+    hc.preflight("memory_leak")
+    hc.disable("memory_leak")
+    assert seen == ["memory_leak"]
+    monkeypatch.delenv("FAULT_HOOKS_ENABLED", raising=False)
+
+
+@pytest.mark.parametrize("name", ["rm -rf", "Memory_Leak", "", "a,b"])
+def test_hook_controller_rejects_unknown_hook_names_before_calling_anything(monkeypatch, name):
+    install_hooks(monkeypatch, **{k: (lambda *a, **kw: pytest.fail("called")) for k in HOOK_FULL})
+    hc = meth.HookController()
+    for call in (lambda: hc.enable(name, {}), lambda: hc.disable(name), lambda: hc.preflight(name)):
+        with pytest.raises(MethodError) as exc:
+            call()
+        assert exc.value.code == "INVALID_HOOK"
+
+
+def test_hook_refusals_become_generic_errors(monkeypatch):
+    install_hooks(monkeypatch, enable_hook=lambda h, p: {"ok": False, "error_code": "HOOKS_DISABLED", "message": "secret detail"},
+                  disable_hook=lambda h: {"ok": False}, get_hook_status=lambda: {"ok": False})
+    hc = meth.HookController()
+    with pytest.raises(MethodError) as exc:
+        hc.enable("memory_leak", {})
+    assert exc.value.code == "HOOK_ENABLE_FAILED" and "secret" not in exc.value.message
+    with pytest.raises(MethodError) as exc:
+        hc.disable("memory_leak")
+    assert exc.value.code == "HOOK_DISABLE_FAILED"
+    with pytest.raises(MethodError) as exc:
+        hc.preflight("memory_leak")
+    assert exc.value.code == "HOOKS_UNAVAILABLE"
+
+
+def test_hook_module_missing_or_incomplete_fails_closed(monkeypatch):
+    monkeypatch.setattr(meth, "HOOKS_MODULE", "no_such_hooks_module")
+    monkeypatch.setattr(meth.env, "ensure_host_database_url", lambda: None)
+    with pytest.raises(MethodError) as exc:
+        meth.HookController().preflight("memory_leak")
+    assert exc.value.code == "HOOKS_UNAVAILABLE"
+    install_hooks(monkeypatch, enable_hook=HOOK_FULL["enable_hook"])
+    with pytest.raises(MethodError) as exc:
+        meth.HookController().preflight("memory_leak")
+    assert exc.value.code == "HOOKS_UNAVAILABLE"
+    monkeypatch.delenv("FAULT_HOOKS_ENABLED", raising=False)
 
 
 # ---------------------------------------------------------------- LoadController (real class, fake spawn)
@@ -472,7 +571,7 @@ def install_module(monkeypatch, **functions):
 
 
 FULL = dict(inspect_configuration=lambda key=None: {"ok": True, "version": 7},
-            set_config_value=lambda k, v, source: {"ok": True},
+            set_config=lambda k, v, source: {"ok": True},
             restore_config_version=lambda k, v: {"ok": True})
 
 
@@ -509,7 +608,7 @@ def test_config_module_missing_or_incomplete_fails_closed(monkeypatch):
 
 def test_config_write_uses_a_neutral_source_label(monkeypatch):
     seen = []
-    install_module(monkeypatch, **{**FULL, "set_config_value": lambda k, v, source: seen.append((k, v, source)) or {"ok": True}})
+    install_module(monkeypatch, **{**FULL, "set_config": lambda k, v, source: seen.append((k, v, source)) or {"ok": True}})
     ConfigFaults().apply("db_pool_size", 1)
     assert seen == [("db_pool_size", 1, "operator")]
     for word in ("chaos", "scenario", "hold", "inject", "fault"):
@@ -517,7 +616,7 @@ def test_config_write_uses_a_neutral_source_label(monkeypatch):
 
 
 def test_config_refusals_are_errors(monkeypatch):
-    install_module(monkeypatch, **{**FULL, "set_config_value": lambda k, v, s: {"ok": False},
+    install_module(monkeypatch, **{**FULL, "set_config": lambda k, v, s: {"ok": False},
                                    "restore_config_version": lambda k, v: {"ok": False}})
     with pytest.raises(MethodError) as e1:
         ConfigFaults().apply("db_pool_size", 1)

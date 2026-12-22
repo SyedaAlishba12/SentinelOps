@@ -1,0 +1,22 @@
+{
+  "postgres": {
+    "image_id": "sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93",
+    "changed_at": null,
+    "first_seen": "2026-12-19T18:10:09.455Z"
+  },
+  "redis": {
+    "image_id": "sha256:6ab0b6e7381779332f97b8ca76193e45b0756f38d4c0dcda72dbb3c32061ab99",
+    "changed_at": null,
+    "first_seen": "2026-12-19T18:10:09.455Z"
+  },
+  "banking-api": {
+    "image_id": "sha256:21be863f3b102bea7b622bdd1b12020ee2e122097957cd9be90ee6bd1ce14618",
+    "changed_at": null,
+    "first_seen": "2026-12-19T18:10:09.455Z"
+  },
+  "payment-worker": {
+    "image_id": "sha256:2c6b34f36499deb6806c0ff19a9a77f24fb86131fd43cf1cb31d62d721c771f5",
+    "changed_at": null,
+    "first_seen": "2026-12-19T18:10:09.455Z"
+  }
+}

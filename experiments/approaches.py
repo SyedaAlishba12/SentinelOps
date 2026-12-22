@@ -9,9 +9,12 @@ An adapter hides how an approach reacts to an incident. The runner only needs:
     busy()                           True while the approach could still act
     shutdown()                       the run is over
 
-Entry points that belong to other members are NOT guessed silently: they are loaded from
-SENTINELOPS_WORKFLOW_ENTRY / BASELINE_ENTRY ("package.module:function"), with a short list of likely
-defaults, and the harness refuses to start if none can be imported.
+Both automated approaches go through Member 1's one entry point, documented in
+docs/supervisor_interfaces.md as  run_incident_workflow(alert: Alert, approach="agentic" | "baseline").
+Its module path is not fixed yet, so it is loaded from SENTINELOPS_WORKFLOW_ENTRY
+("package.module:function"), with a short list of likely defaults; the harness refuses to start if
+none can be imported. BASELINE_ENTRY can name a different function for the baseline if needed.
+What the approaches recorded is read from Member 4's database (sentinel_database.db).
 """
 from __future__ import annotations
 
@@ -25,10 +28,10 @@ from typing import Callable
 
 ENTRY_PATTERN = re.compile(r"[A-Za-z_][\w.]*:[A-Za-z_]\w*")
 WORKFLOW_ENV, BASELINE_ENV = "SENTINELOPS_WORKFLOW_ENTRY", "BASELINE_ENTRY"
-WORKFLOW_DEFAULTS = ("orchestrator.workflow:run_incident_workflow", "orchestrator.supervisor:run_incident_workflow",
-                     "orchestrator:run_incident_workflow")
-BASELINE_DEFAULTS = ("baseline.rule_engine:run_baseline", "baseline.rule_engine:handle_alert",
-                     "baseline.rule_engine:run_incident_workflow")
+WORKFLOW_DEFAULTS = ("supervisor.workflow:run_incident_workflow", "supervisor.graph:run_incident_workflow",
+                     "supervisor:run_incident_workflow")
+BASELINE_DEFAULTS = WORKFLOW_DEFAULTS
+WORKFLOW_APPROACH = {"SentinelOps": "agentic", "Baseline": "baseline"}      # the Supervisor's own names
 MANUAL_ACTIONS = ("restart_container", "rollback_deployment", "update_approved_config", "none")
 
 
@@ -68,33 +71,41 @@ def _plain(value):
     return str(value)
 
 
-def _get(obj, *names):
-    """First present value among `names` (dict key, attribute or 'a.b' path); None if absent."""
-    for name in names:
-        current = obj
-        for part in name.split("."):
-            if current is None:
-                break
-            current = current.get(part) if isinstance(current, dict) else getattr(current, part, None)
-        if current is not None:
-            return _plain(current)
-    return None
+def _ts(value):
+    """ISO-8601 UTC text with milliseconds and 'Z' (Member 4's database returns '+00:00' text)."""
+    if isinstance(value, str):
+        try:
+            value = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            return value
+    return _plain(value)
+
+
+def _get(obj, name):
+    """Value of a dict key or attribute, made plain (ISO text, enum value); None if absent."""
+    if obj is None:
+        return None
+    value = obj.get(name) if isinstance(obj, dict) else getattr(obj, name, None)
+    return _plain(value)
+
+
+TERMINAL = {"RESOLVED": "finished", "ESCALATED": "escalated", "FAILED": "failed"}
 
 
 class Member4Records:
-    """Reads one incident's records through Member 4's functions (sentinel_database.db).
+    """Reads one incident's records through Member 4's database module (sentinel_database.db).
 
-    NAMES TO CONFIRM with Member 4: get_incident(id), list_approvals(id), get_escalation_details(id)
-    and the field names below. Anything not found is left null and named in `notes`, never invented.
+    Where each CSV fact comes from (see docs/member4_interfaces.md on her branch):
+      diagnosis_completed_timestamp / root_cause_predicted   the LAST diagnoser log that holds a diagnosis
+      tool_call_count      sum over the diagnoser logs: metrics.tool_calls when she stores it, otherwise the
+                           number of entries in the diagnosis' investigation_history
+      action_proposed      the LAST remediator proposal (Baseline: the last approval request)
+      retry_count          extra diagnosis attempts + extra proposals after the first
+      escalated / escalation_timestamp   get_escalation_details, or incident status ESCALATED
+      approvals            list_approvals (requested_at / decided_at / status)
+    Anything not found stays null and is named in `notes`; nothing is invented.
     """
     MODULE = "sentinel_database.db"
-    FIELDS = {
-        "diagnosis_completed_timestamp": ("diagnosis_completed_at", "diagnosed_at", "diagnosis_completed_timestamp"),
-        "root_cause_predicted": ("root_cause_predicted", "root_cause", "diagnosis.root_cause"),
-        "action_proposed": ("action_proposed", "proposed_action", "proposal.action", "remediation.action"),
-        "retry_count": ("retry_count", "retries"),
-        "tool_call_count": ("tool_call_count", "tool_calls"),
-    }
 
     def __init__(self, db=None):
         self._db = db
@@ -114,38 +125,78 @@ class Member4Records:
         result = function(*args)
         return None if isinstance(result, dict) and result.get("ok") is False else result
 
-    def facts(self, incident_id: str) -> dict:
+    def status(self, incident_id: str) -> str | None:
+        """The incident's workflow status (IncidentStatus value) or None if it is not stored."""
+        return _get(self._call("get_incident", incident_id), "status")
+
+    def facts(self, incident_id: str, expect_diagnosis: bool = True) -> dict:
         out: dict = {"notes": []}
         incident = self._call("get_incident", incident_id)
-        missing = []
-        for fact, names in self.FIELDS.items():
-            value = _get(incident, *names) if incident is not None else None
-            if value is None:
-                missing.append(fact)
-            else:
-                out[fact] = value
         if incident is None:
             out["notes"].append("incident record not found in the approach's database")
-        elif missing:
-            out["notes"].append("not in the approach's records: " + ", ".join(missing))
+        logs = self._call("list_agent_logs", incident_id) or []
+        approvals = self._call("list_approvals", incident_id) or []
+
+        diagnoses = [(l, l["response"]) for l in logs if l.get("agent_name") == "diagnoser"
+                     and isinstance(l.get("response"), dict) and "root_cause" in l["response"]]
+        proposals = [l["response"] for l in logs if l.get("agent_name") == "remediator"
+                     and isinstance(l.get("response"), dict) and "action" in l["response"]]
+        failures = [l["response"]["error_code"] for l in logs if isinstance(l.get("response"), dict)
+                    and "error_code" in l["response"]]
+        if diagnoses:
+            last_log, last = diagnoses[-1]
+            out["diagnosis_completed_timestamp"] = _ts(last_log.get("timestamp"))
+            out["root_cause_predicted"] = _plain(last.get("root_cause"))
+            out["tool_call_count"] = sum(self._tool_calls(r) for _, r in diagnoses)
+        elif expect_diagnosis and incident is not None:
+            out["notes"].append("no diagnosis was recorded by the approach")
+        if failures:
+            out["notes"].append("agent error(s) recorded: " + ", ".join(sorted(set(map(str, failures)))))
+        if proposals:
+            out["action_proposed"] = _plain(proposals[-1].get("action"))
+        elif approvals:
+            out["action_proposed"] = _get(approvals[-1], "action")
+        attempts = max(len(proposals), len(approvals))
+        out["retry_count"] = max(0, len(diagnoses) - 1) + max(0, attempts - 1)
+
         escalation = self._call("get_escalation_details", incident_id)
+        status = _get(incident, "status")
         if escalation:
             out["escalated"] = True
-            out["escalation_timestamp"] = _get(escalation, "escalated_at", "created_at", "timestamp")
-        approvals = self._call("list_approvals", incident_id) or []
-        out["approvals"] = [{"approval_id": _get(a, "approval_id"), "requested_at": _get(a, "requested_at"),
-                             "decided_at": _get(a, "decided_at"), "status": _get(a, "status")} for a in approvals]
+            out["escalation_timestamp"] = _ts(_get(escalation, "created_at"))
+        elif status == "ESCALATED":
+            out["escalated"] = True
+            out["escalation_timestamp"] = _ts(_get(incident, "resolved_at"))
+        out["approvals"] = [{"approval_id": _get(a, "approval_id"), "requested_at": _ts(_get(a, "requested_at")),
+                             "decided_at": _ts(_get(a, "decided_at")), "status": _get(a, "status")} for a in approvals]
         return out
+
+    @staticmethod
+    def _tool_calls(diagnosis: dict) -> int:
+        metrics = diagnosis.get("metrics")
+        if isinstance(metrics, dict) and isinstance(metrics.get("tool_calls"), int):
+            return metrics["tool_calls"]
+        history = diagnosis.get("investigation_history")
+        return len(history) if isinstance(history, list) else 0
 
 
 # ---------------------------------------------------------------- Baseline and SentinelOps
-class WorkflowAdapter:
-    """Runs another member's entry function (entry(alert)) on a worker thread per incident."""
+def _alert_object(alert: dict):
+    """The shared contract object (contracts.schemas.Alert) the Supervisor expects."""
+    from contracts.schemas import Alert
+    return Alert.model_validate(alert)
 
-    def __init__(self, approach: str, entry: Callable[[dict], object], records=None):
+
+class WorkflowAdapter:
+    """Runs Member 1's run_incident_workflow(alert, approach=...) on a worker thread per incident."""
+
+    def __init__(self, approach: str, entry: Callable[..., object], records=None, to_alert=None):
         self.approach, self.entry, self.records = approach, entry, records
+        self.workflow_approach = WORKFLOW_APPROACH.get(approach, approach.lower())
+        self._to_alert = to_alert or _alert_object
         self._threads: dict[str, threading.Thread] = {}
         self._errors: dict[str, str] = {}
+        self._returned: dict[str, object] = {}
         self._closed = False
 
     def start_incident(self, alert: dict) -> None:
@@ -155,7 +206,7 @@ class WorkflowAdapter:
 
         def work() -> None:
             try:
-                self.entry(alert)
+                self._returned[incident_id] = self.entry(self._to_alert(alert), approach=self.workflow_approach)
             except Exception as exc:                      # type only: the message could contain anything
                 self._errors[incident_id] = type(exc).__name__
 
@@ -174,16 +225,25 @@ class WorkflowAdapter:
             return "running"
         if incident_id in self._errors:
             return "failed"
-        try:
-            return "escalated" if self.records and self.records.facts(incident_id).get("escalated") else "finished"
-        except Exception:
+        stored = None
+        if self.records:
+            try:
+                stored = self.records.status(incident_id)
+            except Exception:
+                stored = None
+        if stored is None:                                # not stored: trust what the function returned
+            returned = self._returned.get(incident_id)
+            stored = returned.get("status") if isinstance(returned, dict) else None
+        if stored is None:
             return "finished"
+        # The function may return while the incident waits for an approval or a recovery: not done yet.
+        return TERMINAL.get(str(getattr(stored, "value", stored)), "running")
 
     def collect(self, incident_id: str) -> dict:
         out: dict = {"notes": []}
         if self.records:
             try:
-                out = self.records.facts(incident_id)
+                out = self.records.facts(incident_id, expect_diagnosis=self.approach == "SentinelOps")
             except ApproachUnavailable as exc:
                 out["notes"].append(str(exc))
         if incident_id in self._errors:
@@ -281,7 +341,7 @@ class ManualAdapter:
         out["notes"] = list(out.get("notes", []))
         if self.records:
             try:
-                out["approvals"] = self.records.facts(incident_id).get("approvals", [])
+                out["approvals"] = self.records.facts(incident_id, expect_diagnosis=False).get("approvals", [])
             except ApproachUnavailable as exc:
                 out["notes"].append(str(exc))
         if session and not session["done"]:
@@ -303,5 +363,6 @@ def build_adapter(approach: str, environ=os.environ):
     if approach == "SentinelOps":
         return WorkflowAdapter("SentinelOps", load_entry(WORKFLOW_ENV, WORKFLOW_DEFAULTS, environ), records)
     if approach == "Baseline":
-        return WorkflowAdapter("Baseline", load_entry(BASELINE_ENV, BASELINE_DEFAULTS, environ), records)
+        env_name = BASELINE_ENV if environ.get(BASELINE_ENV) else WORKFLOW_ENV
+        return WorkflowAdapter("Baseline", load_entry(env_name, BASELINE_DEFAULTS, environ), records)
     raise ApproachUnavailable(f"Unknown approach: {approach!r}")

@@ -13,7 +13,8 @@ from experiments.approaches import ApproachUnavailable, build_adapter
 from experiments.experiment_logger import ExperimentLogger
 from experiments.runner import ExperimentRunner, RunSettings
 from experiments.scripted_approver import HttpApprovalPort, ScriptedApprover
-from monitor import docker_reader, env, health_checks
+from experiments.traffic import TrafficController
+from monitor import api_probe, docker_reader, env, health_checks
 from monitor.alerts import Thresholds
 from monitor.runner import Monitor
 
@@ -31,6 +32,17 @@ def images_are_known_good() -> str | None:
         wanted = env.get(variable, "1.0.0")
         if not info.get("image") or not str(info["image"]).endswith(f":{wanted}"):
             return f"{service} is not running the known-good image ({wanted}); redeploy it before starting."
+    return None
+
+
+def probe_user_can_log_in() -> str | None:
+    """Preflight: the ordinary-user probe must be configured and must work on the healthy system.
+    Without it the bad release, slow query and wrong configuration are invisible to the Monitor."""
+    if not api_probe.configured():
+        return "Set API_PROBE_USER and API_PROBE_PASSWORD (the fake demo user from `python -m banking.seed`)."
+    result = api_probe.run_configured()
+    if not result or not result["ok"]:
+        return f"The demo user's login/read probe fails on the healthy system ({(result or {}).get('status')}); seed the banking database first."
     return None
 
 
@@ -54,7 +66,10 @@ def settings_for(approach: str, fingerprint: str | None = None) -> RunSettings:
 
 
 def frozen_config_for(approach: str) -> dict:
-    return frozen_config.current_config(Thresholds(), settings_for("SentinelOps"), APPROVER_DELAY, SCENARIOS)
+    config = frozen_config.current_config(Thresholds(), settings_for("SentinelOps"), APPROVER_DELAY, SCENARIOS)
+    config["traffic"] = {"clients": int(env.get("TRAFFIC_CLIENTS", "10")),
+                         "think_seconds": float(env.get("TRAFFIC_THINK_SECONDS", "1.0"))}
+    return config
 
 
 def build_real_runner(approach: str, fingerprint: str | None = None, environ=os.environ) -> ExperimentRunner:
@@ -76,4 +91,5 @@ def build_real_runner(approach: str, fingerprint: str | None = None, environ=os.
 
     return ExperimentRunner(ChaosInjector(), monitor_factory, adapter, ExperimentLogger(),
                             health_checks.check_all_services, approver_factory, settings,
-                            preflight_checks=[images_are_known_good])
+                            preflight_checks=[images_are_known_good, probe_user_can_log_in],
+                            traffic=TrafficController(Path("data") / "runs"))
