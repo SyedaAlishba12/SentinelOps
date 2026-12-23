@@ -66,13 +66,14 @@ def _iso(dt: datetime) -> str:
 class ExperimentRunner:
     def __init__(self, injector, monitor_factory, adapter, logger, health_provider,
                  approver_factory=None, settings: RunSettings | None = None,
-                 audit_path=audit_reader.DEFAULT_AUDIT_PATH, preflight_checks=(),
+                 audit_path=audit_reader.DEFAULT_AUDIT_PATH, preflight_checks=(), traffic=None,
                  now: Callable[[], datetime] = _utc_now, sleep: Callable[[float], None] = time.sleep,
                  monotonic: Callable[[], float] = time.monotonic):
         self.injector, self.monitor_factory, self.adapter, self.logger = injector, monitor_factory, adapter, logger
         self.health_provider, self.approver_factory = health_provider, approver_factory
         self.settings = settings or RunSettings()
         self.audit_path, self.preflight_checks = audit_path, list(preflight_checks)
+        self.traffic = traffic            # optional: start(run_id) -> state, stop(state); same for every run
         self._now, self._sleep, self._mono = now, sleep, monotonic
 
     # ------------------------------------------------------------ public
@@ -83,7 +84,28 @@ class ExperimentRunner:
             raise HarnessError(f"Unknown or missing scenario id(s): {unknown or ids}")
         run_id = run_id or f"run-{self._now().strftime('%Y%m%d-%H%M%S')}"
         self._preflight()
+        traffic_state = self._start_traffic(run_id)
+        try:
+            return self._run(ids, run_id)
+        finally:
+            self._stop_traffic(traffic_state)        # after the reset: traffic keeps flowing until the system is healthy
 
+    def _start_traffic(self, run_id: str):
+        if not self.traffic:
+            return None
+        try:
+            return self.traffic.start(run_id)
+        except Exception as exc:
+            raise HarnessError(f"The background traffic could not be started ({type(exc).__name__}).") from None
+
+    def _stop_traffic(self, state) -> None:
+        if self.traffic and state is not None:
+            try:
+                self.traffic.stop(state)
+            except Exception:
+                pass
+
+    def _run(self, ids: list, run_id: str) -> dict:
         state = _State()
         approver = self.approver_factory(lambda incident_id: incident_id in state.incidents) \
             if self.approver_factory else None

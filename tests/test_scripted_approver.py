@@ -203,7 +203,7 @@ def test_http_port_decide_sends_the_documented_request():
         return FakeResponse({"ok": True})
 
     HttpApprovalPort("http://127.0.0.1:8001/", opener=opener).decide(A1, "APPROVED", "scripted_approver")
-    assert seen == [("POST", f"http://127.0.0.1:8001/approvals/{A1}",
+    assert seen == [("POST", f"http://127.0.0.1:8001/approvals/{A1}/decision",
                      {"decision": "APPROVED", "approver": "scripted_approver"})]
 
 

@@ -14,8 +14,8 @@ except ImportError:  # pragma: no cover
     pass
 
 
-# Member 2's configuration-versioning module (TODO(member2): confirm this path). Used by the
-# Executor (restore) and by the Monitor's inspect_configuration (read-only view).
+# Member 2's configuration-versioning module (confirmed on develop: set_config, inspect_configuration,
+# restore_config_version). Used by the Executor (restore) and by the Monitor's inspect_configuration.
 CONFIG_MODULE = "banking.services.config"
 
 

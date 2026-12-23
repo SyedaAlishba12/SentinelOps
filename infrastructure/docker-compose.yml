@@ -64,17 +64,16 @@ services:
       context: ..
       dockerfile: infrastructure/api/Dockerfile
       args:
-        APP_RELEASE: ${API_IMAGE_TAG:-1.0.0}
-        RELEASE_PROFILE: ${API_RELEASE_PROFILE:-standard}
+        APP_REVISION: ${API_IMAGE_TAG:-1.0.0}
     image: sentinelops/banking-api:${API_IMAGE_TAG:-1.0.0}
     container_name: banking-api
     restart: unless-stopped
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
       REDIS_URL: redis://redis:6379/0
-      # Test-environment switches (Member 2's hooks read FAULT_HOOKS). Empty = all off. Only the
-      # Chaos Injector sets API_FAULT_HOOKS, by recreating this container with the SAME image.
-      FAULT_HOOKS: ${API_FAULT_HOOKS:-}
+      # Test environment only: lets Member 2's fault hooks and the second image's defect work. The hooks
+      # themselves are all OFF until the Chaos Injector switches one on through the banking database.
+      FAULT_HOOKS_ENABLED: "true"
     ports:
       - "127.0.0.1:${API_HOST_PORT:-8000}:8000"
     depends_on:

@@ -41,16 +41,16 @@ SCENARIOS: dict[str, Scenario] = {s.scenario_id: s for s in (
              params={"threads": 6, "path": "/health", "seconds": 900}),
     Scenario("S6", "Memory leak", "Member 2's memory-leak hook is switched on in the API.",
              "HIGH_MEMORY", "MEMORY_LEAK", "known", "banking-api", "memory_leak_hook",
-             params={"hook": "memory_leak"}),
+             params={"hook": "memory_leak", "params": {"max_mb": 380, "step_mb": 20}}),    # calibrate: see docs
     Scenario("S7", "Bad deployment", "The API is redeployed from the faulty image version.",
              "ERROR_RATE_HIGH", "BAD_DEPLOYMENT", "known", "banking-api", "bad_deployment",
              params={"tag": "1.1.0"}),
     Scenario("S8", "Slow database query", "Member 2's slow-query hook delays a selected query.",
              "HIGH_LATENCY", "SLOW_DATABASE_QUERY", "holdout", "banking-api", "slow_query_hook",
-             params={"hook": "slow_query"}),
+             params={"hook": "slow_query", "params": {"query": "transaction_history", "delay_ms": 2500}}),
     Scenario("S9", "Wrong configuration",
              "An incorrect but validly formatted setting is written; image unchanged for 10+ minutes.",
              "ERROR_RATE_HIGH or HIGH_LATENCY", "WRONG_CONFIGURATION", "holdout", "banking-api",
              "wrong_config_hook",
-             params={"key": "db_pool_size", "value": 1}),   # TODO(member2): confirm a key whose bad value shows up on /health
+             params={"key": "request_concurrency_limit", "value": 1}),     # Member 2's documented fault
 )}

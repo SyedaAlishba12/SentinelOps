@@ -22,7 +22,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
-from monitor import env
+from monitor import api_probe, env
 from monitor.docker_reader import get_container_info
 
 SERVICES = ("banking-api", "postgres", "redis", "payment-worker")
@@ -73,9 +73,18 @@ def check_api_health() -> dict:
     except (urllib.error.URLError, OSError, TimeoutError):
         return _result("banking-api", False, "unreachable", check_level="behaviour", **_extras(info))
     latency_ms = round((time.perf_counter() - start) * 1000, 1)
-    ok = code == 200
+    extra = {}
+    flow = api_probe.run_configured()           # None unless a probe user is configured
+    if flow is not None:
+        extra = {"user_flow": flow["status"]}
+        latency_ms = max(latency_ms, flow["latency_ms"])
+        if flow["http_status"] and flow["http_status"] > code:
+            code = flow["http_status"]           # keep the worst status so 5xx is visible to the Monitor
+        if flow["status"] == "unreachable":
+            return _result("banking-api", False, "unreachable", check_level="behaviour", **extra, **_extras(info))
+    ok = code == 200 and (flow is None or flow["ok"])
     return _result("banking-api", ok, "running" if ok else "unhealthy", check_level="behaviour",
-                   http_status=code, latency_ms=latency_ms, **_extras(info))
+                   http_status=code, latency_ms=latency_ms, **extra, **_extras(info))
 
 
 # ---------------------------------------------------------------- PostgreSQL
@@ -164,30 +173,22 @@ def check_redis_health() -> dict:
 
 # ---------------------------------------------------------------- Worker
 def _worker_test_transfer() -> dict | None:
-    """Process a real test transfer between DEDICATED TEST ACCOUNTS.
+    """Process a real test transfer between DEDICATED TEST ACCOUNTS (Member 2's own check).
 
-    Needs Member 2's interface (banking/services/health_check_transfer.py):
-        create_health_check_transfer() -> str             # id of a flagged test transfer
-        get_transfer_status(transfer_id: str) -> str      # "pending" | "successful" | "failed"
-    The transfer must use dedicated test accounts, never change demo balances, and be
-    excluded from demo statistics. Returns None while that interface does not exist yet.
+    Uses banking.services.health_check.run_worker_health_check(timeout_seconds=...): it queues a flagged
+    transfer between the two test accounts and waits for the WORKER to process it (it never processes
+    it itself), and it never raises. Returns None if her module cannot be imported (container-level
+    check only); otherwise {"passed": bool, "transfer_status": str}.
     """
     env.ensure_host_database_url()
     try:
-        from banking.services.health_check_transfer import (  # type: ignore
-            create_health_check_transfer, get_transfer_status)
+        from banking.services.health_check import run_worker_health_check  # type: ignore
     except ImportError:
         return None
     try:
-        transfer_id = create_health_check_transfer()
-        deadline = time.monotonic() + TEST_TRANSFER_TIMEOUT
-        status = "pending"
-        while time.monotonic() < deadline:
-            status = get_transfer_status(transfer_id)
-            if status in ("successful", "failed"):
-                break
-            time.sleep(0.5)
-        return {"passed": status == "successful", "transfer_status": status}
+        result = run_worker_health_check(timeout_seconds=TEST_TRANSFER_TIMEOUT)
+        healthy = bool(result.get("healthy"))
+        return {"passed": healthy, "transfer_status": "successful" if healthy else str(result.get("status", "unknown"))}
     except Exception as exc:
         return {"passed": False, "transfer_status": "error",
                 "error": _scrub(f"{type(exc).__name__}: {exc}")[:200]}

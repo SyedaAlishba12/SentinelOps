@@ -68,13 +68,13 @@ def test_agent_side_code_never_imports_the_experiment_harness():
 
 
 def test_adapters_and_approver_never_see_the_chaos_package():
-    for name in ("approaches.py", "scripted_approver.py", "timeline.py", "audit_reader.py"):
+    for name in ("approaches.py", "scripted_approver.py", "timeline.py", "audit_reader.py", "traffic.py"):
         mods = imported_modules(ROOT / "experiments" / name)
         assert not any(m == "chaos" or m.startswith("chaos.") for m in mods), name
 
 
 def test_only_runner_wiring_and_cli_touch_the_injector():
-    allowed = {"runner.py", "wiring.py", "__main__.py", "frozen_config.py", "plan.py"}
+    allowed = {"runner.py", "wiring.py", "__main__.py", "frozen_config.py", "plan.py", "calibrate.py", "doctor.py", "report.py"}
     for p in (ROOT / "experiments").glob("*.py"):
         mods = imported_modules(p)
         if any(m == "chaos" or m.startswith("chaos.") for m in mods):

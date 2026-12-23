@@ -128,12 +128,12 @@ class ChaosInjector:
                  reset_timeout: float = 90.0, poll_seconds: float = 2.0,
                  sleep: Callable[[float], None] = time.sleep,
                  monotonic: Callable[[], float] = time.monotonic,
-                 deployer=None, load=None, config=None,
+                 deployer=None, load=None, config=None, hooks=None,
                  now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
                  quiet_seconds: float = API_QUIET_SECONDS):
         self.docker = docker or DockerController()
         self.store = RestrictedStore(restricted_dir)
-        self._deployer, self._load, self._config = deployer, load, config
+        self._deployer, self._load, self._config, self._hooks = deployer, load, config, hooks
         self._runner: MethodRunner | None = None
         self._now, self.quiet_seconds = now, quiet_seconds
         self.state_provider = state_provider
@@ -146,7 +146,8 @@ class ChaosInjector:
         """Built on first use so that stop-only runs never need the other collaborators."""
         if self._runner is None:
             self._runner = MethodRunner(self.docker, self._deployer or FaultDeployer(),
-                                        self._load or LoadController(self.store.dir), self._config or ConfigFaults())
+                                        self._load or LoadController(self.store.dir), self._config or ConfigFaults(),
+                                        self._hooks)
         return self._runner
 
     # -- public -------------------------------------------------------

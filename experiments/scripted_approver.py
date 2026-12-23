@@ -9,7 +9,7 @@ pending approvals elsewhere are untouched.
 It talks to Member 1's approval service through a small "port":
     pending()  -> list of pending approvals (dicts with approval_id and incident_id)
     decide(approval_id, decision, approver) -> {"ok": True, ...} or an error dict
-HttpApprovalPort uses the documented endpoints (GET /approvals/pending, POST /approvals/{id});
+HttpApprovalPort uses the documented endpoints (GET /approvals/pending, POST /approvals/{id}/decision);
 PythonApprovalPort wraps Member 1's functions if the harness runs in the same program.
 """
 from __future__ import annotations
@@ -58,7 +58,7 @@ class HttpApprovalPort:
     def decide(self, approval_id: str, decision: str, approver: str) -> dict:
         if not UUID_PATTERN.fullmatch(str(approval_id)):
             raise PortError("approval_id is not a UUID")
-        result = self._request("POST", f"/approvals/{approval_id}", {"decision": decision, "approver": approver})
+        result = self._request("POST", f"/approvals/{approval_id}/decision", {"decision": decision, "approver": approver})
         return result if isinstance(result, dict) else {"ok": True}
 
 

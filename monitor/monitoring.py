@@ -37,7 +37,11 @@ PRE_REDACTION_CAP = 5000
 
 # Container fields the Diagnoser may see. Everything else (environment variables, command line,
 # mounts, labels ...) is never copied out of the Docker inspection result.
+# created_at is deliberately NOT here: a container that was recreated (redeployed) has a fresh
+# creation time, which would reveal that something was redeployed. The Monitor's recent_deployment
+# flag is the one neutral channel for that, and it is the same for all three approaches.
 CONTAINER_FIELDS = ("status", "health", "image", "image_id", "started_at", "restart_count")
+
 
 def is_real_mode() -> bool:
     return (env.get("MONITOR_MODE", "mock") or "mock").strip().lower() == "real"
