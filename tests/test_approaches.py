@@ -378,3 +378,46 @@ def test_build_adapter_choices(monkeypatch):
     assert ap.build_adapter("Baseline").entry.__name__ == "dumps"          # same Supervisor entry, approach="baseline"
     with pytest.raises(ApproachUnavailable):
         ap.build_adapter("Human")
+
+
+# ---------------------------------------------------------------- Member 1's real workflow behaviour
+def test_what_the_workflow_returned_wins_over_a_stale_stored_status():
+    db = fake_db(get_incident=lambda i: {"status": "INVESTIGATING"})          # the status update itself failed
+    adapter = WorkflowAdapter("SentinelOps", lambda a, approach: {"ok": False, "status": "ESCALATED"},
+                              Member4Records(db), to_alert=lambda a: a)
+    adapter.start_incident(ALERT)
+    assert wait_for(lambda: not adapter.busy())
+    assert adapter.status(ALERT["incident_id"]) == "escalated"
+
+
+def test_a_non_final_returned_status_falls_back_to_the_stored_one():
+    db = fake_db(get_incident=lambda i: {"status": "RESOLVED"})
+    adapter = WorkflowAdapter("SentinelOps", lambda a, approach: {"status": "RECOVERING"}, Member4Records(db),
+                              to_alert=lambda a: a)
+    adapter.start_incident(ALERT)
+    assert wait_for(lambda: not adapter.busy())
+    assert adapter.status(ALERT["incident_id"]) == "finished"
+
+
+def test_escalation_without_a_stored_time_uses_the_moment_the_workflow_ended():
+    db = fake_db(get_incident=lambda i: {"status": "ESCALATED", "resolved_at": None})
+    adapter = WorkflowAdapter("SentinelOps", lambda a, approach: None, Member4Records(db), to_alert=lambda a: a)
+    adapter.start_incident(ALERT)
+    assert wait_for(lambda: not adapter.busy())
+    facts = adapter.collect(ALERT["incident_id"])
+    assert facts["escalated"] is True and facts["escalation_timestamp"].endswith("Z")
+
+
+def test_escalation_is_recorded_even_when_only_the_returned_status_says_so():
+    adapter = WorkflowAdapter("Baseline", lambda a, approach: {"status": "ESCALATED"}, to_alert=lambda a: a)
+    adapter.start_incident(ALERT)
+    assert wait_for(lambda: not adapter.busy())
+    assert adapter.collect(ALERT["incident_id"])["escalated"] is True
+
+
+def test_a_stored_escalation_time_is_kept():
+    db = fake_db(get_incident=lambda i: {"status": "ESCALATED", "resolved_at": "2026-12-19T10:02:00+00:00"})
+    adapter = WorkflowAdapter("SentinelOps", lambda a, approach: None, Member4Records(db), to_alert=lambda a: a)
+    adapter.start_incident(ALERT)
+    assert wait_for(lambda: not adapter.busy())
+    assert adapter.collect(ALERT["incident_id"])["escalation_timestamp"] == "2026-12-19T10:02:00.000Z"

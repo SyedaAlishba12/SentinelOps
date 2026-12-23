@@ -69,6 +69,9 @@ def frozen_config_for(approach: str) -> dict:
     config = frozen_config.current_config(Thresholds(), settings_for("SentinelOps"), APPROVER_DELAY, SCENARIOS)
     config["traffic"] = {"clients": int(env.get("TRAFFIC_CLIENTS", "10")),
                          "think_seconds": float(env.get("TRAFFIC_THINK_SECONDS", "1.0"))}
+    # Member 1's workflow waits this long for an approval, then escalates: it shapes every automated run.
+    config["supervisor"] = {"approval_timeout_seconds": float(env.get("APPROVAL_TIMEOUT_SECONDS", "300")),
+                            "approval_poll_seconds": float(env.get("APPROVAL_POLL_SECONDS", "1"))}
     return config
 
 

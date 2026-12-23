@@ -155,3 +155,11 @@ def test_frozen_config_includes_the_traffic_settings(monkeypatch):
     first = fc.fingerprint(wiring.frozen_config_for("SentinelOps"))
     monkeypatch.setenv("TRAFFIC_CLIENTS", "20")
     assert fc.fingerprint(wiring.frozen_config_for("SentinelOps")) != first
+
+
+def test_frozen_config_includes_the_supervisors_approval_timeout(monkeypatch):
+    from experiments import wiring
+    monkeypatch.setenv("APPROVAL_TIMEOUT_SECONDS", "300")
+    first = fc.fingerprint(wiring.frozen_config_for("SentinelOps"))
+    monkeypatch.setenv("APPROVAL_TIMEOUT_SECONDS", "120")
+    assert fc.fingerprint(wiring.frozen_config_for("SentinelOps")) != first

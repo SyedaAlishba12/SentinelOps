@@ -7,7 +7,6 @@ import types
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from socketserver import ThreadingMixIn
 
-
 import pytest
 
 from monitor import api_probe
