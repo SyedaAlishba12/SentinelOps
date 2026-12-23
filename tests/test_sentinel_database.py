@@ -250,6 +250,15 @@ def test_new_request_after_rejection_creates_separate_record():
     assert db.get_approval_details(first)["decision_reason"] == "too risky"
 
 
+def test_decision_reason_is_preserved_by_get_and_list():
+    incident_id = new_incident()
+    approval_id = create_approval(incident_id)
+    db.save_approval({"approval_id": approval_id, "status": "REJECTED",
+                      "approver": "admin", "decision_reason": "too risky"})
+    assert db.get_approval(approval_id).decision_reason == "too risky"
+    assert db.list_approvals(incident_id)[0].decision_reason == "too risky"
+
+
 def test_list_approvals_status_filter():
     incident_id = new_incident()
     a = create_approval(incident_id)

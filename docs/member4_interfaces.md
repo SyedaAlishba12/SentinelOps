@@ -72,7 +72,10 @@ Rules enforced before a proposal is returned:
 - only (action, target) pairs allowed by `contracts/policy.py`;
 - `restart_container` and `rollback_deployment` use `"parameters": {}`;
 - `update_approved_config` uses exactly `{"key": <str>, "version": <int >= 1>}`
-  and targets `banking-api`.
+  and targets `banking-api`. The key must appear in the diagnosis evidence and
+  the version must be stated there as a version number (for example "version 2");
+  otherwise the proposal is refused. If the evidence has no usable version, the
+  Remediator answers `NO_SAFE_ALTERNATIVE` and the incident escalates.
 
 `advisory_risk` is only the model's estimate. The Supervisor applies the fixed policy.
 
@@ -137,6 +140,25 @@ Recovery is judged only from health checks.
 | `list_approvals(incident_id=None, status=None)` | list of `ApprovalRecord` |
 | `consume_approval(approval_id, incident_id, action, target, parameters)` | `True` only if one APPROVED, unconsumed record matches everything exactly (atomic) |
 | `timeout_approval_if_pending(approval_id)` | `True` only if one PENDING record became TIMED_OUT (atomic) |
+
+`ApprovalRecord` includes `decision_reason: str | None` (default `None`), so
+`get_approval`, `list_approvals` and `get_approval_details` all return it.
+
+### Log readers and database failures
+
+| Function | Returns |
+|---|---|
+| `list_agent_logs(incident_id: str)` | `list[dict]`: `id`, `incident_id`, `agent_name`, `response`, `evidence`, `timestamp` |
+| `list_recovery_logs(incident_id: str)` | `list[dict]`: `id`, `incident_id`, `executed_action`, `target`, `parameters`, `execution_result`, `health_check_result`, `recovery_timestamp` |
+
+If the database fails:
+
+- `save_*` and `update_incident_status` return the error dict with `error_code` `DATABASE_ERROR`.
+- `get_*` return `None` and `list_*` return `[]`.
+- `consume_approval` and `timeout_approval_if_pending` return `False`.
+
+`save_incident` returns `None` on success, so check for failure with
+`result is not None`.
 
 Creating a request:
 

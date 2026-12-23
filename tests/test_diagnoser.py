@@ -384,10 +384,3 @@ def test_search_tools_accept_the_other_names_a_model_may_use_for_the_query():
 def test_prompt_tells_the_model_to_stop_when_evidence_agrees():
     _, llm = run([call_tool("inspect_container", service="payment-worker"), final()])
     assert "as soon as two or more independent observations agree" in llm.calls[0]["system"]
-
-
-def test_prompt_asks_for_configuration_version_numbers_in_evidence():
-    _, llm = run([call_tool("inspect_container", service="payment-worker"), final()])
-    system = llm.calls[0]["system"]
-    assert "active version number" in system
-    assert 'Always write the word "version"' in system

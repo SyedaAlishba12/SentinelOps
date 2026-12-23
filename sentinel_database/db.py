@@ -237,6 +237,7 @@ def _to_approval_record(row: Approval) -> ApprovalRecord:
         requested_at=row.requested_at,
         decided_at=row.decided_at,
         consumed_at=row.consumed_at,
+        decision_reason=row.decision_reason,
     )
 
 
@@ -689,9 +690,7 @@ def get_approval_details(approval_id: str) -> dict | None:
         row = session.get(Approval, approval_id)
         if row is None:
             return None
-        data = _to_approval_record(row).model_dump(mode="json")
-        data["decision_reason"] = row.decision_reason
-        return data
+        return _to_approval_record(row).model_dump(mode="json")
 
 
 @_read_safe(list)
