@@ -5,6 +5,7 @@ from sqlalchemy.exc import OperationalError
 
 from banking.models import Account, Transaction, User
 from worker.worker import PaymentWorker
+from banking.services.config import set_config
 
 
 def send(api, headers, key, amount="50.00"):
@@ -117,3 +118,67 @@ def test_test_transfers_are_processed_without_touching_demo_balances(session_fac
     assert balance(session_factory, "9101") == Decimal("99.00")
     assert balance(session_factory, "1001") == Decimal("500.00")
     assert balance(session_factory, "2001") == Decimal("300.00")
+def test_worker_reads_versioned_batch_size_dynamically(
+    api,
+    headers_for,
+    session_factory,
+):
+    h = headers_for("ali")
+
+    send(api, h, "batch-1")
+    send(api, h, "batch-2")
+
+    set_config(
+        "worker_batch_size",
+        1,
+        session_factory=session_factory,
+    )
+
+    worker = PaymentWorker(session_factory)
+
+    # First setting: only one pending transfer is fetched.
+    assert len(worker.fetch_pending_ids()) == 1
+
+    # Change the setting without recreating the worker.
+    set_config(
+        "worker_batch_size",
+        2,
+        session_factory=session_factory,
+    )
+
+    # The same worker now reads the new value.
+    assert len(worker.fetch_pending_ids()) == 2
+
+
+def test_worker_reads_versioned_poll_interval(
+    api,
+    session_factory,
+):
+    set_config(
+        "worker_poll_interval_seconds",
+        3.5,
+        session_factory=session_factory,
+    )
+
+    worker = PaymentWorker(session_factory)
+
+    assert worker._get_poll_interval() == 3.5
+
+
+def test_explicit_worker_batch_size_override(
+    api,
+    headers_for,
+    session_factory,
+):
+    h = headers_for("ali")
+
+    send(api, h, "override-1")
+    send(api, h, "override-2")
+
+    # An explicit constructor value still takes priority.
+    worker = PaymentWorker(
+        session_factory,
+        batch_size=1,
+    )
+
+    assert len(worker.fetch_pending_ids()) == 1

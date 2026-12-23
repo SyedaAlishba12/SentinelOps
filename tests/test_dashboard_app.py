@@ -4,6 +4,7 @@ import pytest
 from streamlit.testing.v1 import AppTest
 
 from dashboard.api_client import ApiError
+from dashboard.views import overview
 
 APP = str(Path(__file__).resolve().parent.parent / "dashboard" / "app.py")
 
@@ -117,4 +118,159 @@ def test_chaos_testing_page_renders():
     assert any(
         "Inject selected failure(s)" in item.label
         for item in at.button
+    )
+
+def test_live_overview_uses_monitor_and_database(monkeypatch):
+    monkeypatch.setenv("DASHBOARD_MODE", "live")
+    monkeypatch.setenv(
+        "APPROVAL_API_URL",
+        "http://127.0.0.1:9",
+    )
+
+    incident_id = "12345678-1234-5678-1234-567812345678"
+    resolved_id = "87654321-4321-8765-4321-876543210987"
+
+    monkeypatch.setattr(
+        overview.services,
+        "get_monitoring_mode",
+        lambda: "mock",
+    )
+
+    monkeypatch.setattr(
+        overview.services,
+        "get_infrastructure_status",
+        lambda: {
+            "ok": True,
+            "all_healthy": False,
+            "services": {
+                "banking-api": {
+                    "healthy": True,
+                    "status": "running",
+                },
+                "postgres": {
+                    "healthy": True,
+                    "status": "running",
+                },
+                "redis": {
+                    "healthy": False,
+                    "status": "unreachable",
+                },
+                "payment-worker": {
+                    "healthy": True,
+                    "status": "running",
+                },
+            },
+        },
+    )
+
+    monkeypatch.setattr(
+        overview.services,
+        "get_incidents",
+        lambda filters=None: [
+            {
+                "incident_id": incident_id,
+                "service": "redis",
+                "alert_type": "SERVICE_DOWN",
+                "status": "DETECTED",
+                "created_at": "2026-12-22T10:00:00+00:00",
+            },
+            {
+                "incident_id": resolved_id,
+                "service": "payment-worker",
+                "alert_type": "SERVICE_DOWN",
+                "status": "RESOLVED",
+                "created_at": "2026-12-22T09:00:00+00:00",
+            },
+        ],
+    )
+
+    monkeypatch.setattr(
+        overview.services,
+        "get_incident_recovery_logs",
+        lambda selected_id: (
+            [
+                {
+                    "executed_action": "restart_container",
+                    "target": "payment-worker",
+                    "execution_result": {"success": True},
+                    "health_check_result": {"healthy": True},
+                    "recovery_timestamp": "2026-12-22T10:02:00+00:00",
+                }
+            ]
+            if selected_id == resolved_id
+            else []
+        ),
+    )
+
+    at = open_page()
+
+    assert not at.exception
+
+    metrics = {metric.label: metric.value for metric in at.metric}
+
+    assert metrics["Services healthy"] == "3/4"
+    assert metrics["Active incidents"] == "1"
+    assert metrics["Pending approvals"] == "?"
+    assert metrics["Recent recoveries"] == "1"
+
+    assert any(
+        "Live dashboard mode" in item.value
+        for item in at.caption
+    )
+
+    assert len(at.dataframe) == 2
+    assert incident_id in set(at.dataframe[0].value["Incident"])
+    assert "payment-worker" in set(at.dataframe[1].value["service"])
+def test_live_overview_excludes_failed_incidents_from_active_list(monkeypatch):
+    monkeypatch.setenv("DASHBOARD_MODE", "live")
+    monkeypatch.setenv("APPROVAL_API_URL", "http://127.0.0.1:9")
+
+    monkeypatch.setattr(
+        overview.services,
+        "get_monitoring_mode",
+        lambda: "mock",
+    )
+    monkeypatch.setattr(
+        overview.services,
+        "get_infrastructure_status",
+        lambda: {
+            "ok": True,
+            "services": {
+                "banking-api": {"healthy": True, "status": "running"},
+            },
+        },
+    )
+    monkeypatch.setattr(
+        overview.services,
+        "get_incidents",
+        lambda filters=None: [
+            {
+                "incident_id": "11111111-1111-1111-1111-111111111111",
+                "service": "redis",
+                "status": "FAILED",
+            },
+            {
+                "incident_id": "22222222-2222-2222-2222-222222222222",
+                "service": "postgres",
+                "status": "DETECTED",
+            },
+        ],
+    )
+    monkeypatch.setattr(
+        overview.services,
+        "get_incident_recovery_logs",
+        lambda incident_id: [],
+    )
+
+    at = open_page()
+
+    assert not at.exception
+    assert {m.label: m.value for m in at.metric}["Active incidents"] == "1"
+
+    incident_rows = at.dataframe[0].value
+    assert "22222222-2222-2222-2222-222222222222" in set(
+        incident_rows["Incident"]
+    )
+    assert "11111111-1111-1111-1111-111111111111" not in set(
+        incident_rows["Incident"]
     )

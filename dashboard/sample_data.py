@@ -135,8 +135,11 @@ def sample_overview() -> dict:
         ],
         "active_incidents": [
             {
-                "incident": "INC-0007", "service": "banking-api", "symptom": "HIGH_LATENCY",
-                "status": "INVESTIGATING", "opened": now - timedelta(minutes=4),
+                "incident_id": "INC-0007",
+                "service": "banking-api",
+                "alert_type": "HIGH_LATENCY",
+                "status": "INVESTIGATING",
+                "created_at": now - timedelta(minutes=4),
             },
         ],
         "recent_recoveries": [

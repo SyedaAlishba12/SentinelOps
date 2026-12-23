@@ -158,7 +158,7 @@ class ConfigFaults:
             module = importlib.import_module(env.CONFIG_MODULE)
         except ImportError:
             raise MethodError("CONFIG_SERVICE_UNAVAILABLE", "Configuration service is not available.") from None
-        for name in ("inspect_configuration", "set_config_value", "restore_config_version"):
+        for name in ("inspect_configuration", "set_config", "restore_config_version"):
             if not callable(getattr(module, name, None)):
                 raise MethodError("CONFIG_SERVICE_UNAVAILABLE", "Configuration service is incomplete.")
         return module
@@ -180,7 +180,7 @@ class ConfigFaults:
         return version
 
     def apply(self, key: str, value) -> None:
-        result = self._module().set_config_value(key, value, NEUTRAL_CONFIG_SOURCE)
+        result = self._module().set_config(key, value, NEUTRAL_CONFIG_SOURCE)
         if not self._ok(result):
             raise MethodError("CONFIG_WRITE_FAILED", "The configuration change was refused.")
 

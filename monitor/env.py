@@ -16,7 +16,7 @@ except ImportError:  # pragma: no cover
 
 # Member 2's configuration-versioning module (TODO(member2): confirm this path). Used by the
 # Executor (restore) and by the Monitor's inspect_configuration (read-only view).
-CONFIG_MODULE = "banking.services.config_versions"
+CONFIG_MODULE = "banking.services.config"
 
 
 def get(name: str, default: str | None = None) -> str | None:
