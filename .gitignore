@@ -46,3 +46,22 @@ data/restricted/runs/
 
 # Optional LLM request trace (may contain diagnostic data)
 data/llm_trace.jsonl
+
+# Local backups
+backups/
+*.bak
+*.backup
+
+# Temporary experiment results
+experiments/results-before-*.csv
+experiments/results_backup_*.csv
+experiments/results-invalid-*.csv
+experiments/results-sentinelops-mock-mode.csv
+
+# Local maintenance scripts
+scripts/archive_invalid_rows.py
+scripts/archive_mock_runs.py
+scripts/manual_fix.py
+
+# Local runtime and demonstration data
+data/

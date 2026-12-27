@@ -12,7 +12,7 @@ Means use rows with available values (n shown). Null values are excluded from me
 
 | Scenario | Approach | Runs | Run success | Run escalated | Incident success | Incident escalated | Detect s (n) | Total recovery s (n) | Excl. approval s (n) | Diagnosis acc. (n) | Tool calls | Retries |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| S1 | Manual | 1 | 100% | 0% | 100% | 0% | 9.4 (1) | 706.6 (1) | 706.6 (1) | 100% (1) | n/a | n/a |
+| S1 | Manual | 3 | 100% | 0% | 100% | 0% | 8.7 (3) | 270.8 (3) | 270.8 (3) | 100% (2) | n/a | n/a |
 | S1 | Baseline | 5 | 100% | 0% | 100% | 0% | 8.3 (5) | 31.0 (5) | 31.0 (5) | n/a (0) | n/a | 0.0 |
 | S1 | SentinelOps | 5 | 100% | 0% | 100% | 0% | 8.5 (5) | 43.1 (5) | 43.1 (5) | 100% (5) | 1.8 | 0.0 |
 | S2 | Baseline | 5 | 100% | 40% | 100% | 29% | 12.8 (7) | 42.6 (7) | 38.6 (7) | n/a (0) | n/a | 0.0 |
