@@ -5,6 +5,7 @@ import pytest
 
 from banking.models import Account
 from banking.services.transactions import process_transfer
+from banking.services.config import set_config
 
 
 def account_id(api, headers):
@@ -118,3 +119,39 @@ def test_second_transfer_fails_when_funds_run_out(api, headers_for, session_fact
     assert failed.failure_reason == "Insufficient funds"
     assert balance(session_factory, "1001") == Decimal("100.00")
     assert balance(session_factory, "2001") == Decimal("700.00")
+def test_transfer_respects_configured_maximum(api, headers_for, session_factory):
+    h = headers_for("ali")
+    sid = account_id(api, h)
+
+    result = set_config(
+        "transfer_max_amount",
+        100,
+        session_factory=session_factory,
+    )
+    assert result["ok"] is True
+
+    # 100.01 is above the configured maximum.
+    response = send(api, h, sid, amount="100.01", key="over-limit")
+
+    assert response.status_code == 400
+    assert "maximum allowed amount" in response.json()["detail"]
+
+
+def test_transfer_at_configured_maximum_is_accepted(
+    api,
+    headers_for,
+    session_factory,
+):
+    h = headers_for("ali")
+    sid = account_id(api, h)
+
+    set_config(
+        "transfer_max_amount",
+        100,
+        session_factory=session_factory,
+    )
+
+    response = send(api, h, sid, amount="100.00", key="at-limit")
+
+    assert response.status_code == 201
+    assert response.json()["status"] == "pending"

@@ -1,0 +1,70 @@
+{
+  "id": "high_cpu_usage",
+  "title": "Sustained high CPU usage",
+  "root_cause": "HIGH_CPU",
+  "description": "A service is using far more CPU than normal for a sustained period, for example because of a runaway loop or process.",
+  "alert_types": [
+    "HIGH_CPU"
+  ],
+  "services": [
+    "banking-api",
+    "payment-worker"
+  ],
+  "keywords": [
+    "high cpu",
+    "cpu usage above threshold",
+    "cpu saturated",
+    "cpu spike",
+    "busy loop",
+    "process consuming cpu",
+    "cpu 100 percent",
+    "sustained high cpu",
+    "cpu throttling",
+    "cpu usage high"
+  ],
+  "possible_causes": [
+    "A runaway loop or busy process inside the service.",
+    "A retry storm that keeps the service busy."
+  ],
+  "symptoms": [
+    "CPU usage stays far above its normal level and the alert threshold.",
+    "The container is still running."
+  ],
+  "evidence_to_inspect": [
+    {
+      "tool": "fetch_metrics",
+      "look_for": "CPU is high continuously rather than a short spike; compare with the threshold."
+    },
+    {
+      "tool": "inspect_container",
+      "look_for": "Container is running; note which service is affected."
+    },
+    {
+      "tool": "get_service_logs",
+      "look_for": "Repeated errors or retries that could keep the service busy."
+    },
+    {
+      "tool": "run_health_check",
+      "look_for": "Service still answers, though slowly."
+    }
+  ],
+  "suggested_recovery": {
+    "action": "restart_container",
+    "targets": [
+      "banking-api",
+      "payment-worker"
+    ],
+    "parameters": {},
+    "notes": "Restart only the affected service (banking-api or payment-worker)."
+  },
+  "risk": {
+    "level": "low",
+    "approval_required": false,
+    "notes": "Brief interruption of the restarted service."
+  },
+  "verification_steps": [
+    "fetch_metrics shows CPU back below the threshold and staying there.",
+    "run_health_check reports healthy.",
+    "If CPU rises again after the restart, do not restart repeatedly; escalate."
+  ]
+}

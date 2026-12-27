@@ -1,0 +1,4 @@
+FROM python:3.12-slim
+ENV PYTHONUNBUFFERED=1
+COPY stub_api.py stub_worker.py /stubs/
+CMD ["python", "/stubs/stub_api.py"]

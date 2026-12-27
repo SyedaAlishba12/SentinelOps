@@ -1,0 +1,247 @@
+# SENTINELOPS - HOW TO RUN THE PROJECT
+
+There are TWO separate demos. Follow only the section for the demo you want to run. You can run both at the same time, but keep each one in its own PowerShell windows.
+
+## PROJECT FOLDER
+
+```powershell
+C:\Users\Gadget Gaff\Documents\AgenticAI\SentinelOps-Integration
+```
+
+---
+
+# BEFORE STARTING A DEMO
+
+Do these steps once before starting either demo.
+
+1. Open Docker Desktop.
+2. Wait until Docker says it is running.
+3. Open PowerShell and go to the project folder:
+
+```powershell
+cd "C:\Users\Gadget Gaff\Documents\AgenticAI\SentinelOps-Integration"
+```
+
+4. Activate the project's Python environment:
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+```
+
+If the virtual environment does not exist yet, create it and install the project requirements:
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+```
+
+5. Start the project's Docker containers:
+
+```powershell
+docker start postgres redis banking-api payment-worker
+```
+
+6. Check that they are running:
+
+```powershell
+docker ps
+```
+
+Check the Banking API:
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:8000/health
+```
+
+Keep Docker Desktop running while you use SentinelOps.
+
+---
+
+# DEMO 1 - TEACHER DEMO
+
+Use this demo when you want to show the prepared teacher-demo data.
+
+**This demo uses:**
+
+- Dashboard: `http://127.0.0.1:8503`
+- Approval API: `http://127.0.0.1:8002`
+- Database: `data\demo\demo.db`
+- Monitor state: `data\demo\monitor_state.json`
+
+Open TWO separate PowerShell windows for this demo.
+
+## TEACHER DEMO - WINDOW 1 - START THE APPROVAL API
+
+Paste these commands into the first PowerShell window:
+
+```powershell
+cd "C:\Users\Gadget Gaff\Documents\AgenticAI\SentinelOps-Integration"
+.\.venv\Scripts\Activate.ps1
+
+$env:SENTINELOPS_DB_PATH = (Join-Path (Get-Location) "data\demo\demo.db")
+$env:APPROVAL_API_PORT = "8002"
+
+python -m supervisor.run_approval_api
+```
+
+Leave this window open. The Approval API must keep running.
+
+You can check it here:
+
+- `http://127.0.0.1:8002/health`
+- `http://127.0.0.1:8002/docs`
+
+## TEACHER DEMO - WINDOW 2 - START THE DASHBOARD
+
+Open a second PowerShell window and paste:
+
+```powershell
+cd "C:\Users\Gadget Gaff\Documents\AgenticAI\SentinelOps-Integration"
+.\.venv\Scripts\Activate.ps1
+
+$env:SENTINELOPS_DB_PATH = (Join-Path (Get-Location) "data\demo\demo.db")
+$env:DASHBOARD_MODE = "live"
+$env:APPROVAL_API_URL = "http://127.0.0.1:8002"
+
+streamlit run dashboard/app.py --server.port 8503
+```
+
+Open the teacher dashboard:
+
+`http://127.0.0.1:8503`
+
+**IMPORTANT FOR THE TEACHER DEMO:**
+
+- Use the prepared teacher database: `data\demo\demo.db`.
+- The teacher monitor-state file is `data\demo\monitor_state.json`.
+- Do NOT start `python -m scripts.live_demo` for this demo. That script uses the separate main live-test state file.
+- This teacher setup starts the Approval API and dashboard only. It does not start a live monitoring workflow.
+
+---
+
+# DEMO 2 - MAIN LIVE DEMO
+
+Use this demo to show the real Monitor → Supervisor → Approval → Executor → Recovery Verification workflow.
+
+**This demo uses:**
+
+- Dashboard: `http://127.0.0.1:8502`
+- Approval API: `http://127.0.0.1:8001`
+- Database: `data\sentinelops.db`
+- Monitor state: `data\live-test\monitor_state.json`
+
+Open THREE separate PowerShell windows for this demo.
+
+## LIVE DEMO - WINDOW 1 - START THE APPROVAL API
+
+Paste these commands into the first PowerShell window:
+
+```powershell
+cd "C:\Users\Gadget Gaff\Documents\AgenticAI\SentinelOps-Integration"
+.\.venv\Scripts\Activate.ps1
+
+$env:SENTINELOPS_DB_PATH = (Join-Path (Get-Location) "data\sentinelops.db")
+$env:APPROVAL_API_PORT = "8001"
+
+python -m supervisor.run_approval_api
+```
+
+Leave this window open. The Approval API must keep running.
+
+You can check it here:
+
+- `http://127.0.0.1:8001/health`
+- `http://127.0.0.1:8001/docs`
+
+## LIVE DEMO - WINDOW 2 - START THE DASHBOARD
+
+Open a second PowerShell window and paste:
+
+```powershell
+cd "C:\Users\Gadget Gaff\Documents\AgenticAI\SentinelOps-Integration"
+.\.venv\Scripts\Activate.ps1
+
+$env:SENTINELOPS_DB_PATH = (Join-Path (Get-Location) "data\sentinelops.db")
+$env:DASHBOARD_MODE = "live"
+$env:APPROVAL_API_URL = "http://127.0.0.1:8001"
+
+streamlit run dashboard/app.py --server.port 8502
+```
+
+Open the main live dashboard:
+
+`http://127.0.0.1:8502`
+
+## LIVE DEMO - WINDOW 3 - START THE REAL MONITOR
+
+Open a third PowerShell window. Start this after the live Approval API is running.
+
+Paste:
+
+```powershell
+cd "C:\Users\Gadget Gaff\Documents\AgenticAI\SentinelOps-Integration"
+.\.venv\Scripts\Activate.ps1
+
+$env:SENTINELOPS_DB_PATH = (Join-Path (Get-Location) "data\sentinelops.db")
+$env:APPROVAL_SERVICE_URL = "http://127.0.0.1:8001"
+
+python -m scripts.live_demo
+```
+
+Leave this window open while you demonstrate live monitoring.
+
+The main live monitor uses:
+
+- Database: `data\sentinelops.db`
+- Monitor state: `data\live-test\monitor_state.json`
+
+Stop the monitor with `Ctrl+C` when you finish the live demonstration.
+
+---
+
+# VERY IMPORTANT - DO NOT MIX THE TWO DEMOS
+
+| Setting | Teacher Demo | Main Live Demo |
+|---|---|---|
+| Dashboard | 8503 | 8502 |
+| Approval API | 8002 | 8001 |
+| Database | `data\demo\demo.db` | `data\sentinelops.db` |
+| Monitor state | `data\demo\monitor_state.json` | `data\live-test\monitor_state.json` |
+| Live monitor command | Do not start | `python -m scripts.live_demo` |
+
+The dashboard's `APPROVAL_API_URL` must match its own Approval API port.
+
+The API and dashboard in each demo must use the same database path.
+
+**Do not change `scripts/live_demo.py` to use `data\demo\monitor_state.json`.** Keep its state file as `data\live-test\monitor_state.json`.
+
+---
+
+# WHAT ABOUT PORT 8501?
+
+Port `8501` is the original sample-data dashboard.
+
+It is separate from the two demos above:
+
+- `8501` = original sample-data dashboard
+- `8503` = teacher demo dashboard
+- `8502` = main live-test dashboard
+
+Do not use port 8501 when presenting either of the two demos.
+
+---
+
+# WHEN YOU FINISH
+
+1. Press `Ctrl+C` in the dashboard, Approval API, and monitor windows that you started.
+2. When you have finished BOTH demos, you can stop the Docker containers:
+
+```powershell
+docker stop banking-api payment-worker redis postgres
+```
+
+Do not delete the containers, databases, or monitor-state files.
+
+**Important:** The teacher demo instructions above do not launch a teacher live monitor. The separate teacher state file is listed for reference, but we have not verified a separate teacher-monitor startup command. Do not use the main live monitor as a substitute.

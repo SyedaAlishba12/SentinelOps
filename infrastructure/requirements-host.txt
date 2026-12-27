@@ -1,0 +1,16 @@
+# Packages for running Member 3's host-side tools and tests on your PC (Python 3.12).
+# Install into your virtual environment:   python -m pip install -r infrastructure/requirements-host.txt
+# (This is NOT what goes into the Docker images - those use infrastructure/api and worker requirements.)
+
+# test runner and Docker / database / config access used by monitor/, chaos/, executor/
+pytest>=8.0
+docker>=7.0
+python-dotenv>=1.0
+psycopg2-binary>=2.9
+pydantic>=2.0
+
+# host-side imports of Member 2's banking package (configuration module used by the Executor and Chaos Injector)
+sqlalchemy>=2.0
+fastapi>=0.110
+PyJWT>=2.8
+bcrypt>=4.0

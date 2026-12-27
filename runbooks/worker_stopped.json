@@ -1,0 +1,67 @@
+{
+  "id": "worker_stopped",
+  "title": "Payment worker stopped",
+  "root_cause": "WORKER_STOPPED",
+  "description": "The payment worker container is stopped, so pending transfers are no longer processed in the background.",
+  "alert_types": [
+    "SERVICE_DOWN",
+    "HEALTH_CHECK_FAILING"
+  ],
+  "services": [
+    "payment-worker"
+  ],
+  "keywords": [
+    "payment worker stopped",
+    "payment worker down",
+    "worker not processing",
+    "pending transfers not processed",
+    "transfers stuck pending",
+    "worker container exited",
+    "background processing stopped",
+    "no worker activity",
+    "queue backlog growing",
+    "worker not running",
+    "worker container stopped"
+  ],
+  "possible_causes": [
+    "The worker container stopped or was killed.",
+    "The worker process exited."
+  ],
+  "symptoms": [
+    "Pending transfers stay pending and are not completed.",
+    "No recent processing activity in the worker logs.",
+    "The payment-worker health check fails."
+  ],
+  "evidence_to_inspect": [
+    {
+      "tool": "inspect_container",
+      "look_for": "payment-worker status exited or not running."
+    },
+    {
+      "tool": "get_service_logs",
+      "look_for": "No recent processing messages; last lines before the worker stopped."
+    },
+    {
+      "tool": "run_health_check",
+      "look_for": "payment-worker check fails while banking-api, postgres and redis are healthy."
+    }
+  ],
+  "suggested_recovery": {
+    "action": "restart_container",
+    "targets": [
+      "payment-worker"
+    ],
+    "parameters": {},
+    "notes": "Restart only the worker container."
+  },
+  "risk": {
+    "level": "low",
+    "approval_required": false,
+    "notes": "Temporary interruption of background processing only."
+  },
+  "verification_steps": [
+    "run_health_check on payment-worker reports healthy.",
+    "Pending transfers start being processed again.",
+    "New processing activity appears in the worker logs."
+  ]
+}

@@ -174,6 +174,14 @@ def get_setting(key: str, session_factory=None) -> Any:
     with (session_factory or SessionLocal)() as db:
         _ensure_initial(db, spec)
         return _rows(db, key)[-1].value
+def get_setting_for_session(key: str, db: Session) -> Any:
+    """Read the active setting using an existing database session."""
+    spec = SETTINGS.get(key)
+    if spec is None or spec.kind == "secret":
+        raise ValueError(f"Unknown setting: {key}")
+
+    _ensure_initial(db, spec)
+    return _rows(db, key)[-1].value
 
 
 def inspect_configuration(key: str | None = None, session_factory=None) -> dict:

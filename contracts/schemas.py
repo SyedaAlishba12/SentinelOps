@@ -71,6 +71,7 @@ class ApprovalRecord(UTCModel):
     requested_at: datetime
     decided_at: datetime | None = None
     consumed_at: datetime | None = None
+    decision_reason: str | None = None
 
 
 class ExecutorResult(UTCModel):

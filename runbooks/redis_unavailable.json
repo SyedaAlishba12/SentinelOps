@@ -1,0 +1,66 @@
+{
+  "id": "redis_unavailable",
+  "title": "Redis unavailable",
+  "root_cause": "REDIS_UNAVAILABLE",
+  "description": "The Redis container is stopped or refusing connections, so caching and coordination used by the API and worker fail.",
+  "alert_types": [
+    "SERVICE_DOWN",
+    "HEALTH_CHECK_FAILING",
+    "ERROR_RATE_HIGH"
+  ],
+  "services": [
+    "redis"
+  ],
+  "keywords": [
+    "redis down",
+    "redis unavailable",
+    "redis connection refused",
+    "cache unavailable",
+    "6379",
+    "connection to redis failed",
+    "redis container stopped",
+    "cache errors",
+    "coordination failing",
+    "cannot connect to redis",
+    "redis not responding"
+  ],
+  "possible_causes": [
+    "The Redis container stopped or crashed."
+  ],
+  "symptoms": [
+    "Banking API or payment worker log Redis connection errors.",
+    "The redis health check fails."
+  ],
+  "evidence_to_inspect": [
+    {
+      "tool": "inspect_container",
+      "look_for": "redis container status exited or not running."
+    },
+    {
+      "tool": "get_service_logs",
+      "look_for": "Redis connection error messages in the API and worker logs."
+    },
+    {
+      "tool": "run_health_check",
+      "look_for": "redis check fails while postgres is healthy."
+    }
+  ],
+  "suggested_recovery": {
+    "action": "restart_container",
+    "targets": [
+      "redis"
+    ],
+    "parameters": {},
+    "notes": "Redis holds only temporary cache and coordination data."
+  },
+  "risk": {
+    "level": "low",
+    "approval_required": false,
+    "notes": "Cached data is temporary and is rebuilt after the restart."
+  },
+  "verification_steps": [
+    "run_health_check on redis reports healthy.",
+    "Redis connection errors stop appearing in banking-api and payment-worker logs.",
+    "Dependent services report healthy."
+  ]
+}

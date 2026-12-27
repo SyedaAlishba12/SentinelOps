@@ -1,0 +1,16 @@
+# DEV ONLY - lets you test the infrastructure before Member 2 pushes banking/ and worker/.
+# Replaces the real API/worker images with tiny stand-ins (health endpoint + heartbeat logs).
+# Delete this file and infrastructure/dev_stubs/ once the real services build.
+#
+#   docker compose --env-file .env -f infrastructure/docker-compose.yml -f infrastructure/docker-compose.stubs.yml up -d --build
+services:
+  banking-api:
+    build:
+      context: ./dev_stubs
+      dockerfile: Dockerfile.stub
+    command: ["python", "/stubs/stub_api.py"]
+  payment-worker:
+    build:
+      context: ./dev_stubs
+      dockerfile: Dockerfile.stub
+    command: ["python", "/stubs/stub_worker.py"]
