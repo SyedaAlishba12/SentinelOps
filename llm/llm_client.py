@@ -14,6 +14,7 @@ commit API keys.
 
 from __future__ import annotations
 
+import contextvars
 import json
 import os
 import re
@@ -34,6 +35,34 @@ ERROR_AUTH = "LLM_AUTH_ERROR"
 ERROR_INVALID_REQUEST = "LLM_INVALID_REQUEST"
 ERROR_INVALID_OUTPUT = "LLM_INVALID_OUTPUT"
 ERROR_NOT_CONFIGURED = "LLM_NOT_CONFIGURED"
+
+
+# Incident and agent context for optional request tracing.
+trace_context: contextvars.ContextVar = contextvars.ContextVar(
+    "llm_trace", default=(None, None)
+)
+
+
+def write_trace(entry: dict) -> None:
+    """Append one provider attempt to LLM_TRACE_FILE; disabled when unset."""
+    path = os.environ.get("LLM_TRACE_FILE")
+    if not path:
+        return
+
+    try:
+        incident_id, agent = trace_context.get()
+        record = {
+            "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "incident_id": incident_id,
+            "agent": agent,
+            **entry,
+        }
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        with open(path, "a", encoding="utf-8") as stream:
+            stream.write(json.dumps(record, default=str) + "\n")
+    except Exception:
+        # Tracing must never interrupt an incident workflow.
+        pass
 
 
 class LLMConfigError(RuntimeError):
@@ -214,6 +243,10 @@ class BaseLLMClient:
                     self.usage.rate_limit_hits += 1
                 code = _KIND_TO_CODE.get(exc.kind, ERROR_UNAVAILABLE)
                 message = self.clean(str(exc)) or code
+                write_trace({
+                    "sent": conversation[-1]["content"] if conversation else "",
+                    "error": f"{code}: {message}",
+                })
                 if exc.kind not in _RETRYABLE or attempt >= self.max_retries:
                     return _error(code, message)
                 wait = exc.retry_after or min(self.backoff_seconds * (2**attempt), self.max_backoff_seconds)
@@ -226,6 +259,10 @@ class BaseLLMClient:
             self.usage.successful_requests += 1
             self.usage.prompt_tokens += prompt_tokens
             self.usage.output_tokens += output_tokens
+            write_trace({
+                "sent": conversation[-1]["content"] if conversation else "",
+                "reply": self.clean(text),
+            })
             return {"ok": True, "text": text}
 
 

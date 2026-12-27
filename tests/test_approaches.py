@@ -226,6 +226,43 @@ def test_workflow_error_marks_failed_and_records_only_the_type():
     notes = adapter.collect(ALERT["incident_id"])["notes"]
     assert notes == ["the approach stopped with an error (RuntimeError)"] and "hunter2" not in str(notes)
 
+def test_returned_workflow_failure_is_marked_failed_and_reported():
+    adapter = WorkflowAdapter(
+        "Baseline",
+        lambda a, approach: {
+            "ok": False,
+            "error_code": "INCIDENT_SAVE_FAILED",
+        },
+        to_alert=lambda a: a,
+    )
+
+    adapter.start_incident(ALERT)
+    assert wait_for(lambda: not adapter.busy())
+
+    assert adapter.status(ALERT["incident_id"]) == "failed"
+
+    notes = adapter.collect(ALERT["incident_id"])["notes"]
+    assert "workflow returned an error (INCIDENT_SAVE_FAILED)" in notes
+
+
+def test_returned_failure_does_not_expose_error_message():
+    adapter = WorkflowAdapter(
+        "Baseline",
+        lambda a, approach: {
+            "ok": False,
+            "error_code": "DATABASE_ERROR",
+            "message": "password=secret-value",
+        },
+        to_alert=lambda a: a,
+    )
+
+    adapter.start_incident(ALERT)
+    assert wait_for(lambda: not adapter.busy())
+
+    notes = adapter.collect(ALERT["incident_id"])["notes"]
+    assert "workflow returned an error (DATABASE_ERROR)" in notes
+    assert "secret-value" not in str(notes)
+
 
 def test_invalid_alert_object_is_a_failure_of_that_incident_only():
     def bad(alert):
@@ -269,6 +306,36 @@ def test_workflow_ignores_incidents_after_shutdown():
     adapter.start_incident(ALERT)
     time.sleep(0.05)
     assert calls == []
+
+
+def test_workflow_adapter_can_start_a_new_incident_after_shutdown():
+    calls = []
+    adapter = WorkflowAdapter(
+        "Baseline",
+        lambda alert, approach: calls.append(alert["incident_id"]),
+        to_alert=lambda alert: alert,
+    )
+
+    first = {**ALERT, "incident_id": "first-run"}
+    second = {**ALERT, "incident_id": "second-run"}
+
+    adapter.start_incident(first)
+    assert wait_for(lambda: calls == ["first-run"])
+    assert wait_for(lambda: not adapter.busy())
+
+    adapter.shutdown()
+
+    # A closed adapter must ignore new incidents.
+    adapter.start_incident(second)
+    time.sleep(0.05)
+    assert calls == ["first-run"]
+
+    # The next experiment run must reopen the adapter.
+    adapter.begin_run()
+    adapter.start_incident(second)
+
+    assert wait_for(lambda: calls == ["first-run", "second-run"])
+    assert wait_for(lambda: not adapter.busy())
 
 
 def test_workflow_collect_survives_a_missing_database():

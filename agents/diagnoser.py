@@ -28,6 +28,7 @@ from llm.llm_client import (
     BaseLLMClient,
     LLMConfigError,
     create_llm_client,
+    trace_context,
     usage_difference,
 )
 
@@ -108,6 +109,14 @@ Rules:
 - You have at most {max_tool_calls} tool calls. Choose the most informative ones and do not repeat an identical call.
 - Stop and give your final answer as soon as two or more independent observations agree on one cause (for example container status plus a failing health check). Do not use the remaining tool calls just because they are available. Most incidents need 2 to 4 calls.
 - Check other services (dependencies such as postgres and redis) only when the evidence points to them or the reported service looks healthy itself.
+- Choose tools based on the evidence they actually provide:
+  - Use fetch_metrics on the affected service to inspect CPU, memory, and available service latency measurements.
+  - For PostgreSQL query latency, use run_health_check(postgres), which reports query_ms. Do not use fetch_metrics(postgres) as a substitute; it reports container resource metrics, not query latency.
+  - For Redis response latency, use run_health_check(redis), which reports roundtrip_ms. Do not use fetch_metrics(redis) as a substitute; it reports container resource metrics, not Redis round-trip latency.
+  - fetch_metrics(banking-api) already performs an API health probe and reports its latency_ms and http_status. Do not immediately repeat run_health_check(banking-api) unless you need additional health-check evidence.
+- Do not repeat a measurement when the same useful evidence is already available. Choose a different tool or investigate a different evidence source instead.
+- If dependency health checks are normal but the affected service remains degraded, prioritize relevant get_service_logs and inspect_configuration checks rather than collecting more generic container metrics.
+- Use search_runbook or search_past_incidents when their results could add relevant evidence. Do not spend calls on searches that merely repeat information already established.
 - Every item in "evidence" must be a concrete fact you actually observed in the alert or in a tool result in this conversation. Never invent evidence.
 - If the evidence is insufficient or contradictory, answer root_cause "UNKNOWN" instead of guessing.
 - Use confidence 0.9 or higher only when several independent observations agree.
@@ -299,7 +308,19 @@ def diagnose_incident(
         max_tool_calls=max_tool_calls or int(os.environ.get("DIAGNOSER_MAX_TOOL_CALLS", DEFAULT_MAX_TOOL_CALLS)),
         timeout_seconds=timeout_seconds or float(os.environ.get("DIAGNOSER_TIMEOUT_SECONDS", DEFAULT_TIMEOUT_SECONDS)),
     )
-    result = diagnoser.diagnose(alert, previous_attempts)
+    if isinstance(alert, dict):
+        trace_incident_id = alert.get("incident_id")
+    else:
+        trace_incident_id = getattr(alert, "incident_id", None)
+
+    trace_token = trace_context.set((
+        str(trace_incident_id) if trace_incident_id is not None else None,
+        AGENT_NAME,
+    ))
+    try:
+        result = diagnoser.diagnose(alert, previous_attempts)
+    finally:
+        trace_context.reset(trace_token)
 
     if log_to_db and isinstance(alert, dict) and alert.get("incident_id"):
         incident_id = str(alert["incident_id"])

@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from agents import diagnostic_tools  # noqa: E402
 from agents.diagnoser import Diagnoser, diagnose_incident  # noqa: E402
 from llm.fake_client import FakeLLMClient  # noqa: E402
-from llm.llm_client import LLMConfigError, LLMProviderError  # noqa: E402
+from llm.llm_client import LLMConfigError, LLMProviderError, trace_context  # noqa: E402
 from sentinel_database import db  # noqa: E402
 from sentinel_database import list_agent_logs, save_incident, search_past_incidents  # noqa: E402
 
@@ -350,6 +350,29 @@ def test_diagnose_incident_logs_to_the_database_for_later_retrieval():
     assert past["results"][0]["diagnoses"][0]["root_cause"] == "WORKER_STOPPED"
 
 
+def test_diagnose_incident_sets_trace_context_for_pydantic_alert(monkeypatch):
+    from contracts.schemas import Alert
+
+    alert = Alert.model_validate(make_alert())
+    observed = {}
+
+    def fake_diagnose(self, supplied_alert, previous_attempts=None):
+        observed["context"] = trace_context.get()
+        return {"ok": True}
+
+    monkeypatch.setattr(Diagnoser, "diagnose", fake_diagnose)
+
+    result = diagnose_incident(
+        alert,
+        llm=FakeLLMClient([]),
+        log_to_db=False,
+    )
+
+    assert result["ok"] is True
+    assert observed["context"] == (str(alert.incident_id), "diagnoser")
+    assert trace_context.get() == (None, None)
+
+
 def test_diagnose_incident_logs_controlled_errors_too():
     alert = make_alert()
     save_incident(alert)
@@ -384,3 +407,19 @@ def test_search_tools_accept_the_other_names_a_model_may_use_for_the_query():
 def test_prompt_tells_the_model_to_stop_when_evidence_agrees():
     _, llm = run([call_tool("inspect_container", service="payment-worker"), final()])
     assert "as soon as two or more independent observations agree" in llm.calls[0]["system"]
+
+
+def test_prompt_guides_efficient_service_and_dependency_tool_selection():
+    _, llm = run([call_tool("inspect_container", service="payment-worker"), final()])
+    prompt = llm.calls[0]["system"]
+
+    assert "run_health_check(postgres)" in prompt
+    assert "query_ms" in prompt
+    assert "run_health_check(redis)" in prompt
+    assert "roundtrip_ms" in prompt
+    assert "fetch_metrics(postgres)" in prompt
+    assert "fetch_metrics(redis)" in prompt
+    assert "fetch_metrics(banking-api)" in prompt
+    assert "Do not repeat a measurement" in prompt
+    assert "get_service_logs" in prompt
+    assert "inspect_configuration" in prompt

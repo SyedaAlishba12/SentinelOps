@@ -36,6 +36,10 @@
       }
     },
     "settle_grace": 30.0,
+    "supervisor": {
+      "approval_poll_seconds": 1.0,
+      "approval_timeout_seconds": 300.0
+    },
     "thresholds": {
       "cooldown_seconds": 60.0,
       "cpu_percent": 80.0,
@@ -55,10 +59,10 @@
       }
     },
     "traffic": {
-      "clients": 10,
-      "think_seconds": 1.0
+      "clients": 1,
+      "think_seconds": 3.0
     },
     "warmup_polls": 2
   },
-  "fingerprint": "06fcc50e696f"
+  "fingerprint": "7902db27eed5"
 }

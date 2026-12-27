@@ -110,6 +110,8 @@ def test_resolved_incident_report_contains_the_full_story():
 
 
 def test_approval_rejection_timeout_and_escalation_are_reported():
+    from datetime import datetime, timezone
+
     incident_id = make_incident("banking-api", "ERROR_RATE_HIGH")
     diagnosis(incident_id, "BAD_DEPLOYMENT")
 
@@ -119,7 +121,7 @@ def test_approval_rejection_timeout_and_escalation_are_reported():
             "action": "rollback_deployment",
             "target": "banking-api",
             "parameters": {},
-            "requested_at": "2026-12-20T10:02:00+00:00",
+            "requested_at": datetime.now(timezone.utc).isoformat(),
         }
     )["approval"]["approval_id"]
     save_approval(
@@ -127,7 +129,7 @@ def test_approval_rejection_timeout_and_escalation_are_reported():
             "approval_id": first,
             "status": "REJECTED",
             "approver": "admin",
-            "decided_at": "2026-12-20T10:02:30+00:00",
+            "decided_at": datetime.now(timezone.utc).isoformat(),
             "decision_reason": "Too risky right now",
         }
     )

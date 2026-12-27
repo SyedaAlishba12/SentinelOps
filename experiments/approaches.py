@@ -200,6 +200,10 @@ class WorkflowAdapter:
         self._finished_at: dict[str, str] = {}
         self._closed = False
 
+    def begin_run(self) -> None:
+        """Reopen the adapter for the next experiment run."""
+        self._closed = False
+
     def start_incident(self, alert: dict) -> None:
         incident_id = alert["incident_id"]
         if self._closed or incident_id in self._threads:
@@ -228,18 +232,26 @@ class WorkflowAdapter:
             return "running"
         if incident_id in self._errors:
             return "failed"
-        # The workflow function is synchronous: what it returned is its own final word. Prefer that over
-        # the stored status, which can be stale if the status update itself failed.
+
         returned = self._returned.get(incident_id)
         stored = returned.get("status") if isinstance(returned, dict) else None
-        if str(getattr(stored, "value", stored)) not in TERMINAL and self.records:
+        stored_value = str(getattr(stored, "value", stored))
+
+        # A failed workflow must not be reported as finished.
+        # Preserve terminal outcomes such as ESCALATED.
+        if isinstance(returned, dict) and returned.get("ok") is False:
+            return TERMINAL.get(stored_value, "failed")
+
+        # Prefer the workflow's final status over a possibly stale DB status.
+        if stored_value not in TERMINAL and self.records:
             try:
                 stored = self.records.status(incident_id) or stored
             except Exception:
                 pass
+
         if stored is None:
             return "finished"
-        # The function may return while the incident waits for an approval or a recovery: not done yet.
+
         return TERMINAL.get(str(getattr(stored, "value", stored)), "running")
 
     def collect(self, incident_id: str) -> dict:
@@ -249,13 +261,31 @@ class WorkflowAdapter:
                 out = self.records.facts(incident_id, expect_diagnosis=self.approach == "SentinelOps")
             except ApproachUnavailable as exc:
                 out["notes"].append(str(exc))
+
         returned = self._returned.get(incident_id)
-        if isinstance(returned, dict) and str(getattr(returned.get("status"), "value", returned.get("status"))) == "ESCALATED":
-            out["escalated"] = True
+
+        if isinstance(returned, dict):
+            returned_status = str(
+                getattr(returned.get("status"), "value", returned.get("status"))
+            )
+
+            if returned_status == "ESCALATED":
+                out["escalated"] = True
+
+            # Report the error code only; never expose the returned message.
+            if returned.get("ok") is False:
+                error_code = returned.get("error_code") or "WORKFLOW_FAILED"
+                note = f"workflow returned an error ({error_code})"
+                out.setdefault("notes", [])
+                if note not in out["notes"]:
+                    out["notes"].append(note)
+
         if out.get("escalated") and not out.get("escalation_timestamp") and incident_id in self._finished_at:
             out["escalation_timestamp"] = self._finished_at[incident_id]        # no stored time: when the workflow ended
+
         if incident_id in self._errors:
             out.setdefault("notes", []).append(f"the approach stopped with an error ({self._errors[incident_id]})")
+
         return out
 
     def busy(self) -> bool:
@@ -291,6 +321,10 @@ class ManualAdapter:
         self.valid = valid_root_causes
         self._sessions: dict[str, dict] = {}
         self._threads: dict[str, threading.Thread] = {}
+        self._closed = False
+
+    def begin_run(self) -> None:
+        """Reopen the adapter for the next experiment run."""
         self._closed = False
 
     def start_incident(self, alert: dict) -> None:

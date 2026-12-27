@@ -11,6 +11,7 @@ from dashboard.views import (
     activity,
     approvals,
     chaos,
+    experiment_results,
     incidents,
     infrastructure,
     overview,
@@ -26,11 +27,12 @@ PAGES = [
     "Agent Activity",
     "Infrastructure",
     "Recovery Reports",
+    "Experiment Results",
 ]
 
 st.set_page_config(
     page_title="SentinelOps",
-    page_icon="🛡️",
+    page_icon="ðŸ›¡ï¸",
     layout="wide",
 )
 
@@ -74,3 +76,6 @@ elif page == "Infrastructure":
 
 elif page == "Recovery Reports":
     recovery.render()
+
+elif page == "Experiment Results":
+    experiment_results.render()

@@ -57,3 +57,4 @@ watchdog==7.1.1
 websockets==17.4
 
 langgraph-checkpoint-sqlite==3.2.0
+docker==7.1.0

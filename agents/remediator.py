@@ -27,6 +27,7 @@ from llm.llm_client import (
     BaseLLMClient,
     LLMConfigError,
     create_llm_client,
+    trace_context,
     usage_difference,
 )
 from runbooks import load_runbooks
@@ -293,7 +294,14 @@ def propose_fix(
         except LLMConfigError as exc:
             return _error(ERROR_NOT_CONFIGURED, str(exc))
 
-    result = Remediator(llm).propose(diagnosis, history, alert)
+    trace_token = trace_context.set((
+        diagnosis.get("incident_id") if isinstance(diagnosis, dict) else None,
+        AGENT_NAME,
+    ))
+    try:
+        result = Remediator(llm).propose(diagnosis, history, alert)
+    finally:
+        trace_context.reset(trace_token)
 
     if log_to_db and isinstance(diagnosis, dict) and diagnosis.get("incident_id"):
         incident_id = str(diagnosis["incident_id"])

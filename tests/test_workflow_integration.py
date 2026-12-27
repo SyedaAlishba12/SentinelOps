@@ -237,3 +237,74 @@ def test_complete_workflow(
 
     if should_execute:
         assert result["verification"]["healthy"] == healthy
+def test_unsafe_proposal_escalates_without_execution(
+    isolated_database,
+    monkeypatch,
+):
+    incident_id = uuid4()
+
+    alert = Alert(
+        incident_id=incident_id,
+        service=ServiceName.REDIS,
+        alert_type=AlertType.SERVICE_DOWN,
+        severity="critical",
+        description="Simulated Redis failure.",
+        observed_measurements={},
+        timestamp=datetime.now(timezone.utc),
+    )
+
+    diagnosis = Diagnosis(
+        incident_id=incident_id,
+        root_cause=RootCause.REDIS_UNAVAILABLE,
+        confidence=0.95,
+        evidence=["Simulated Redis failure."],
+        investigation_history=["Checked Redis health."],
+    )
+
+    # This action-target combination is NOT in the fixed policy.
+    proposal = RemediationProposal(
+        incident_id=incident_id,
+        action=RecoveryAction.ROLLBACK_DEPLOYMENT,
+        target=ServiceName.REDIS,
+        parameters={},
+        reason="Simulated unsafe recovery proposal.",
+        advisory_risk="low",
+        expected_side_effects=[],
+    )
+
+    execution_calls = []
+
+    def fake_diagnose(alert_data):
+        return {
+            "ok": True,
+            "diagnosis": diagnosis.model_dump(mode="json"),
+        }
+
+    def fake_propose(diagnosis_data, alert=None):
+        return {
+            "ok": True,
+            "proposal": proposal.model_dump(mode="json"),
+        }
+
+    def fake_execute(*args, **kwargs):
+        execution_calls.append((args, kwargs))
+        raise AssertionError("Executor must not run for a denied action.")
+
+    monkeypatch.setattr(
+        "agents.diagnoser.diagnose_incident",
+        fake_diagnose,
+    )
+    monkeypatch.setattr(
+        "agents.remediator.propose_fix",
+        fake_propose,
+    )
+    monkeypatch.setattr(
+        "executor.executor.execute_fix",
+        fake_execute,
+    )
+
+    result = workflow.run_incident_workflow(alert)
+
+    assert result["status"] == IncidentStatus.ESCALATED.value
+    assert result["error_code"] == "ACTION_NOT_ALLOWED"
+    assert execution_calls == []

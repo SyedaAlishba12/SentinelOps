@@ -208,12 +208,25 @@ def render() -> None:
         1 for item in incidents
         if _display_value(item.get("status")) == IncidentStatus.RESOLVED.value
     )
-    active_count = len(incidents) - resolved_count
+    escalated_count = sum(
+        1 for item in incidents
+        if _display_value(item.get("status")) == IncidentStatus.ESCALATED.value
+    )
 
-    first_metric, second_metric, third_metric = st.columns(3)
+    failed_count = sum(
+        1 for item in incidents
+        if _display_value(item.get("status")) == IncidentStatus.FAILED.value
+    )
+
+    active_count = (
+        len(incidents) - resolved_count - escalated_count - failed_count
+    )
+
+    first_metric, second_metric, third_metric, fourth_metric = st.columns(4)
     first_metric.metric("Total incidents", len(incidents))
-    second_metric.metric("Active / unresolved", active_count)
+    second_metric.metric("Active workflows", active_count)
     third_metric.metric("Resolved", resolved_count)
+    fourth_metric.metric("Escalated", escalated_count)
 
     st.dataframe(
         pd.DataFrame(rows),

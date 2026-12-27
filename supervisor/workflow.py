@@ -115,6 +115,16 @@ def _wait_for_approval(
     return get_approval(approval_id)
 
 
+def _wait_until_healthy(service: str) -> dict:
+    """Re-check until healthy: a container needs a few seconds after a restart."""
+    deadline = time.monotonic() + float(os.getenv("RECOVERY_VERIFY_SECONDS", "30"))
+    while True:
+        health = run_health_check(service)
+        if health.get("healthy") or time.monotonic() >= deadline:
+            return health
+        time.sleep(2.0)
+
+
 def _check_approval_matches(
     approval: ApprovalRecord,
     proposal: RemediationProposal,
@@ -470,7 +480,7 @@ def run_incident_workflow(alert: Alert | dict, approach: str = "agentic") -> dic
 
     # 9. Verify the target service independently, even if the action ran.
     try:
-        health = run_health_check(_plain(proposal.target))
+        health = _wait_until_healthy(_plain(proposal.target))
         healthy = bool(health.get("healthy", False))
 
         verification = RecoveryVerification(

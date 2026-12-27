@@ -1,7 +1,6 @@
 # Experiment runbook (Member 3)
 
-How to go from a working stack to the 117 measured runs and the report. Run everything from the repo root
-in the activated virtual environment (PowerShell). **Never** run `docker compose down -v`.
+How to run the automated Baseline and SentinelOps experiments and generate the report. The original experiment plan included 117 runs across three approaches; Manual testing was subsequently discontinued. Run everything from the repo root in the activated virtual environment (PowerShell). **Never** run `docker compose down -v`.
 
 ## 0. One-time setup
 1. `.env` has the lines from `infrastructure/env.infrastructure.example` (database, ports, `API_PROBE_USER`,
@@ -48,28 +47,26 @@ python -m experiments run --approach SentinelOps
 * Keep failed and escalated runs. Never delete or edit rows; the report counts them.
 * Back up `experiments/results.csv` after each batch (copy it to `experiments/backups/`). It is committed; `data/` is not.
 
-## 4. Manual runs (3 per scenario)
-`python -m experiments run --approach Manual`. The operator sees only the alert, investigates with the same read-only tools,
-types the root cause and the action they will request, carries it out through the Executor and the normal approval gate,
-then types `done` or `escalate`. The operator must not see `chaos/` or this runbook's calibration notes during a run.
-A different person than the one who injects should operate, if the team can arrange it.
+## 4. Manual testing (discontinued)
+
+Manual testing was originally included in the experiment plan and implementation. It was discontinued after an operational issue with the Manual approval CLI's retrieval of incidents from persistent storage. The final automated comparison focuses on Baseline and SentinelOps. Existing Manual implementation, tests, and historical result records are retained; they are not part of the active automated run procedure.
 
 ## 5. Hold-out evaluation (week 7, after the baseline is frozen)
 ```
 python -m experiments run --approach Baseline --scenarios S8 S9 --include-holdout
 python -m experiments run --approach SentinelOps --scenarios S8 S9 --include-holdout
-python -m experiments run --approach Manual --scenarios S8 S9 --include-holdout
 ```
 No parameter changes between known and hold-out runs. S8 is expected to end in a correct diagnosis and escalation.
 
 ## 6. Report
 `python -m experiments report --charts` writes `experiments/summary.csv`, `experiments/summary.md` and
 `experiments/charts/*.png` (charts need `pip install matplotlib`). Numbers are means over rows that have a value, with the
-count shown; nothing is estimated. If fewer runs than planned were completed, report the real numbers.
+count shown; nothing is estimated. If fewer runs than planned were completed, report the real numbers. Clearly state that
+Manual testing was discontinued and distinguish historical Manual records from the active Baseline-versus-SentinelOps comparison.
 
 ## What the harness guarantees (for the write-up)
 * Agents only see alerts and read-only diagnostic output; scenario names and expected causes live in `chaos/scenarios.py` and
   `data/restricted/`, and `root_cause_actual` is written only after the run finished and the system was reset.
-* Every approach gets the same traffic, thresholds, polling, approval delay (scripted approver: fixed 5 s) and time limit.
+* Both automated approaches (Baseline and SentinelOps) use the same traffic, thresholds, polling, approval delay (scripted approver: fixed 5 s) and time limit.
 * Recovery is confirmed only when the Monitor closes the incident AND a health check of that service passes.
 * The scripted approver approves only the current run's incidents, once each, and never executes anything itself.

@@ -38,8 +38,8 @@ TOOL_SPECS: dict[str, dict] = {
         "arguments": f'{{"service": one of [{_SERVICES}]}}',
     },
     "inspect_configuration": {
-        "description": "Redacted active configuration and its version history. Optional key.",
-        "arguments": '{"key": optional configuration key name}',
+        "description": "Redacted active configuration and its version history. Optional key must be a configuration setting name (for example, request_concurrency_limit), never a service name such as banking-api or postgres. Omit key to inspect all settings.",
+        "arguments": '{"key": optional configuration setting name, not a service name}',
     },
     "run_health_check": {
         "description": "Deterministic health check of one service.",

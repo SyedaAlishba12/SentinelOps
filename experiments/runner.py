@@ -107,6 +107,11 @@ class ExperimentRunner:
 
     def _run(self, ids: list, run_id: str) -> dict:
         state = _State()
+
+        begin_run = getattr(self.adapter, "begin_run", None)
+        if begin_run:
+            begin_run()
+
         approver = self.approver_factory(lambda incident_id: incident_id in state.incidents) \
             if self.approver_factory else None
         monitor = self.monitor_factory(lambda a: self._on_alert(state, a), lambda a: self._on_update(state, a), run_id)
@@ -160,9 +165,21 @@ class ExperimentRunner:
     def _preflight(self) -> None:
         if self.injector.status().get("active"):
             raise HarnessError("A failure is still injected; reset it first (python -m chaos reset).")
-        health = self.health_provider()
-        if not health.get("all_healthy"):
-            raise HarnessError("The system is not healthy; wait or fix it before starting a run.")
+        for attempt in range(6):
+            health = self.health_provider()
+
+            if health.get("all_healthy"):
+                break
+
+            if attempt < 5:
+                self._sleep(5.0)
+        else:
+            import json
+            details = json.dumps(health, indent=2, default=str)
+            raise HarnessError(
+                "The system is not healthy after 6 preflight attempts.\n"
+                + details
+            )
         for check in self.preflight_checks:
             problem = check()
             if problem:

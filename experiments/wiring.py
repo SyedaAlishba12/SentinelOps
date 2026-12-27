@@ -35,6 +35,15 @@ def images_are_known_good() -> str | None:
     return None
 
 
+def monitoring_is_real() -> str | None:
+    """Preflight: in mock mode the Diagnoser and the recovery check see invented, healthy services."""
+    from monitor.monitoring import is_real_mode
+
+    if not is_real_mode():
+        return "Set MONITOR_MODE=real in .env; the diagnostic tools are returning mock data."
+    return None
+
+
 def probe_user_can_log_in() -> str | None:
     """Preflight: the ordinary-user probe must be configured and must work on the healthy system.
     Without it the bad release, slow query and wrong configuration are invisible to the Monitor."""
@@ -94,5 +103,5 @@ def build_real_runner(approach: str, fingerprint: str | None = None, environ=os.
 
     return ExperimentRunner(ChaosInjector(), monitor_factory, adapter, ExperimentLogger(),
                             health_checks.check_all_services, approver_factory, settings,
-                            preflight_checks=[images_are_known_good, probe_user_can_log_in],
+                            preflight_checks=[monitoring_is_real, images_are_known_good, probe_user_can_log_in],
                             traffic=TrafficController(Path("data") / "runs"))

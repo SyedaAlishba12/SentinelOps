@@ -1,3 +1,4 @@
+
 from datetime import datetime
 
 from sqlalchemy import ForeignKey, Index, String, Text
@@ -17,15 +18,25 @@ class Approval(Base):
     )
     action: Mapped[str] = mapped_column(String(50), nullable=False)
     target: Mapped[str] = mapped_column(String(50), nullable=False)
-    # Canonical JSON text (sorted keys, no spaces) so the Executor's
-    # exact-parameter comparison is a plain, atomic SQL equality check.
+
+    # Canonical JSON text for exact Executor parameter comparison.
     parameters: Mapped[str] = mapped_column(Text, nullable=False)
+
     risk: Mapped[str] = mapped_column(String(10), nullable=False)
     status: Mapped[str] = mapped_column(String(20), nullable=False)
     approver: Mapped[str | None] = mapped_column(String(100))
+
     requested_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False)
     decided_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     consumed_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+
+    # Human-readable explanation from the original RemediationProposal.
+    reason: Mapped[str | None] = mapped_column(Text)
+
+    # JSON-encoded list from the original RemediationProposal.
+    expected_side_effects: Mapped[str | None] = mapped_column(Text)
+
+    # Explanation supplied by the human approver/rejector.
     decision_reason: Mapped[str | None] = mapped_column(Text)
 
     __table_args__ = (

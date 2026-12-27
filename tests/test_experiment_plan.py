@@ -163,3 +163,58 @@ def test_frozen_config_includes_the_supervisors_approval_timeout(monkeypatch):
     first = fc.fingerprint(wiring.frozen_config_for("SentinelOps"))
     monkeypatch.setenv("APPROVAL_TIMEOUT_SECONDS", "120")
     assert fc.fingerprint(wiring.frozen_config_for("SentinelOps")) != first
+
+
+# ---------------------------------------------------------------- reserved run IDs
+
+def test_reserved_run_id_gets_a_retry_id():
+    p = plan.build_plan(
+        ["S2"], ["Baseline"], {"Baseline": 1},
+        rows=[],
+        reserved_ids={"baseline-s2-01"},
+    )
+
+    assert p[0].run_id == "baseline-s2-01-retry-01"
+    assert len(plan.remaining(p, [])) == 1
+
+
+def test_reserved_retry_id_gets_next_retry_id():
+    p = plan.build_plan(
+        ["S2"], ["Baseline"], {"Baseline": 1},
+        rows=[],
+        reserved_ids={
+            "baseline-s2-01",
+            "baseline-s2-01-retry-01",
+        },
+    )
+
+    assert p[0].run_id == "baseline-s2-01-retry-02"
+
+
+def test_completed_retry_is_not_scheduled_again():
+    rows = [{"run_id": "baseline-s2-01-retry-01"}]
+
+    p = plan.build_plan(
+        ["S2"], ["Baseline"], {"Baseline": 1},
+        rows=rows,
+        reserved_ids={
+            "baseline-s2-01",
+            "baseline-s2-01-retry-01",
+        },
+    )
+
+    assert p[0].run_id == "baseline-s2-01-retry-01"
+    assert plan.remaining(p, rows) == []
+
+
+def test_reserved_id_without_csv_row_is_not_completed():
+    rows = []
+
+    p = plan.build_plan(
+        ["S2"], ["Baseline"], {"Baseline": 1},
+        rows=rows,
+        reserved_ids={"baseline-s2-01"},
+    )
+
+    assert plan.progress_table(p, rows)[0]["done"] == 0
+    assert len(plan.remaining(p, rows)) == 1

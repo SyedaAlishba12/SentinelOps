@@ -92,6 +92,23 @@ def test_save_incident_is_idempotent():
     assert db.save_incident(alert) is None
     assert len(db.list_incidents()) == 1
 
+def test_save_incident_reports_non_duplicate_integrity_error(monkeypatch):
+    from sqlalchemy.exc import IntegrityError
+
+    def fail_flush(self, *args, **kwargs):
+        raise IntegrityError(
+            "forced test failure",
+            {},
+            RuntimeError("simulated constraint failure"),
+        )
+
+    monkeypatch.setattr(db.Session, "flush", fail_flush)
+
+    result = db.save_incident(make_alert())
+
+    assert result["ok"] is False
+    assert result["error_code"] == "DATABASE_ERROR"
+
 
 def test_save_incident_rejects_invalid_alert():
     result = db.save_incident({"service": "banking-api"})
@@ -497,3 +514,60 @@ def test_escalation_round_trip_returns_latest():
 
 def test_database_file_is_created_outside_banking_data(tmp_path):
     assert (tmp_path / "test.db").exists()
+
+def test_timeout_escalates_pending_incident():
+    incident_id = new_incident()
+
+    db.update_incident_status(incident_id, "PENDING_APPROVAL")
+    approval_id = create_approval(incident_id)
+
+    assert db.timeout_approval_if_pending(approval_id) is True
+
+    incident = db.get_incident(incident_id)
+
+    assert incident["status"] == "ESCALATED"
+    assert incident["resolved_at"] is not None
+
+
+def test_timeout_preserves_resolved_incident():
+    incident_id = new_incident()
+
+    db.update_incident_status(incident_id, "RESOLVED")
+    approval_id = create_approval(incident_id)
+
+    before = db.get_incident(incident_id)
+
+    assert db.timeout_approval_if_pending(approval_id) is True
+
+    after = db.get_incident(incident_id)
+
+    assert after["status"] == "RESOLVED"
+    assert after["resolved_at"] == before["resolved_at"]
+
+
+def test_timeout_preserves_incident_with_another_pending_approval():
+    incident_id = new_incident()
+
+    db.update_incident_status(incident_id, "PENDING_APPROVAL")
+
+    first = create_approval(incident_id)
+    second = create_approval(incident_id)
+
+    assert db.timeout_approval_if_pending(first) is True
+
+    assert db.get_approval(second).status.value == "PENDING"
+    assert db.get_incident(incident_id)["status"] == "PENDING_APPROVAL"
+
+
+def test_timeout_preserves_incident_with_unused_approval():
+    incident_id = new_incident()
+
+    db.update_incident_status(incident_id, "PENDING_APPROVAL")
+
+    first = create_approval(incident_id)
+    second = create_approval(incident_id)
+
+    assert approve(second)["ok"] is True
+    assert db.timeout_approval_if_pending(first) is True
+
+    assert db.get_incident(incident_id)["status"] == "PENDING_APPROVAL"

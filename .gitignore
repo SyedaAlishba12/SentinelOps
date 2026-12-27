@@ -43,3 +43,6 @@ data/executor_audit.jsonl
 data/monitor_state.json
 data/restricted/injection_log.jsonl
 data/restricted/runs/
+
+# Optional LLM request trace (may contain diagnostic data)
+data/llm_trace.jsonl

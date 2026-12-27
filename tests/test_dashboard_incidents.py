@@ -93,8 +93,9 @@ def test_incident_history_page_loads(incident_data):
     )
     assert {m.label: m.value for m in at.metric} == {
         "Total incidents": "1",
-        "Active / unresolved": "1",
+        "Active workflows": "1",
         "Resolved": "0",
+        "Escalated": "0",
     }
 
 

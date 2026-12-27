@@ -23,11 +23,20 @@ def store_approval(state: SupervisorState) -> dict:
     result = request_approval(state)
 
     approval = result.get("approval")
+    proposal = state.get("proposal")
 
     if approval is None:
         return result
 
-    saved = save_approval(approval.model_dump(mode="json"))
+    approval_data = approval.model_dump(mode="json")
+
+    if proposal is not None:
+        approval_data.update({
+            "reason": proposal.reason,
+            "expected_side_effects": proposal.expected_side_effects,
+        })
+
+    saved = save_approval(approval_data)
 
     if not isinstance(saved, dict) or not saved.get("ok"):
         return {
