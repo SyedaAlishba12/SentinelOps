@@ -45,8 +45,7 @@ TIMESTAMP_FIELDS = {
     "injection_timestamp", "detection_timestamp", "diagnosis_completed_timestamp",
     "escalation_timestamp", "recovery_confirmed_timestamp",
 }
-DEFAULT_PATH = Path("experiments") / "results.csv"
-
+DEFAULT_PATH = Path(os.environ.get("SENTINELOPS_RESULTS_PATH", "experiments/results.csv"))
 
 class ExperimentLogError(ValueError):
     pass

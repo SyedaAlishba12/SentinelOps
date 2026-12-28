@@ -243,6 +243,20 @@ def run_incident_workflow(alert: Alert | dict, approach: str = "agentic") -> dic
                     if isinstance(proposal_result, dict)
                     else "REMEDIATION_PROPOSAL_FAILED"
                 )
+                # No safe action is a controlled escalation, not a
+                # technical workflow failure.
+                if code == "NO_SAFE_ALTERNATIVE":
+                    return _failure(
+                        incident_id,
+                        IncidentStatus.ESCALATED,
+                        proposal_result.get(
+                            "message",
+                            "No safe recovery action is available. "
+                            "Manual review is required.",
+                        ),
+                        code,
+                    )
+
                 return _failure(
                     incident_id,
                     IncidentStatus.FAILED,

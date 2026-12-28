@@ -308,3 +308,69 @@ def test_unsafe_proposal_escalates_without_execution(
     assert result["status"] == IncidentStatus.ESCALATED.value
     assert result["error_code"] == "ACTION_NOT_ALLOWED"
     assert execution_calls == []
+
+def test_no_safe_alternative_escalates_without_execution(
+    isolated_database,
+    monkeypatch,
+):
+    incident_id = uuid4()
+
+    alert = Alert(
+        incident_id=incident_id,
+        service=ServiceName.BANKING_API,
+        alert_type=AlertType.HIGH_LATENCY,
+        severity="critical",
+        description="Simulated slow database query.",
+        observed_measurements={},
+        timestamp=datetime.now(timezone.utc),
+    )
+
+    diagnosis = Diagnosis(
+        incident_id=incident_id,
+        root_cause=RootCause.SLOW_DATABASE_QUERY,
+        confidence=0.95,
+        evidence=["A database query is responding slowly."],
+        investigation_history=["Checked service health."],
+    )
+
+    execution_calls = []
+
+    def fake_diagnose(alert_data):
+        return {
+            "ok": True,
+            "diagnosis": diagnosis.model_dump(mode="json"),
+        }
+
+    def fake_propose(diagnosis_data, alert=None):
+        return {
+            "ok": False,
+            "error_code": "NO_SAFE_ALTERNATIVE",
+            "message": "No safe recovery action is available.",
+        }
+
+    def fake_execute(*args, **kwargs):
+        execution_calls.append((args, kwargs))
+        raise AssertionError(
+            "Executor must not run without a safe proposal."
+        )
+
+    monkeypatch.setattr(
+        "agents.diagnoser.diagnose_incident",
+        fake_diagnose,
+    )
+
+    monkeypatch.setattr(
+        "agents.remediator.propose_fix",
+        fake_propose,
+    )
+
+    monkeypatch.setattr(
+        "executor.executor.execute_fix",
+        fake_execute,
+    )
+
+    result = workflow.run_incident_workflow(alert)
+
+    assert result["status"] == IncidentStatus.ESCALATED.value
+    assert result["error_code"] == "NO_SAFE_ALTERNATIVE"
+    assert execution_calls == []

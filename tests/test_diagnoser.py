@@ -406,7 +406,74 @@ def test_search_tools_accept_the_other_names_a_model_may_use_for_the_query():
 
 def test_prompt_tells_the_model_to_stop_when_evidence_agrees():
     _, llm = run([call_tool("inspect_container", service="payment-worker"), final()])
-    assert "as soon as two or more independent observations agree" in llm.calls[0]["system"]
+    assert "two or more independent observations support the root cause" in llm.calls[0]["system"]
+    assert "relevant evidence needed for safe remediation" in llm.calls[0]["system"]
+
+def test_prompt_preserves_configuration_version_evidence():
+    _, llm = run([call_tool("inspect_container", service="payment-worker"), final()])
+    prompt = llm.calls[0]["system"]
+
+    assert "inspect the relevant configuration key" in prompt
+    assert "observed version numbers" in prompt
+    assert "Never invent a configuration key" in prompt
+
+
+def test_configuration_version_observation_reaches_final_diagnosis():
+    configuration = {
+        "key": "request_concurrency_limit",
+        "changeable": True,
+        "active_value": 1,
+        "active_version": 2,
+        "history": [
+            {"version": 1, "value": 10, "source": "initial"},
+            {"version": 2, "value": 1, "source": "chaos_injection"},
+        ],
+    }
+
+    monitoring = fake_monitoring(
+        inspect_configuration=lambda key=None: configuration
+    )
+
+    result, llm = run(
+        [
+            call_tool(
+                "inspect_configuration",
+                key="request_concurrency_limit",
+            ),
+            final(
+                "WRONG_CONFIGURATION",
+                0.95,
+                [
+                    "request_concurrency_limit is currently 1 at version 2",
+                    "Version 1 had value 10; version 2 changed it to 1",
+                ],
+            ),
+        ],
+        alert=make_alert(
+            service="banking-api",
+            alert_type="HIGH_LATENCY",
+            description="Banking API requests are delayed",
+        ),
+        monitoring=monitoring,
+    )
+
+    assert result["ok"] is True
+
+    # The actual configuration observation reached the LLM.
+    observation = llm.calls[1]["messages"][-1]["content"]
+
+    assert "request_concurrency_limit" in observation
+    assert '"active_version": 2' in observation
+    assert '"version": 1' in observation
+    assert '"value": 10' in observation
+
+    # The final diagnosis retains the evidence returned by the LLM.
+    evidence = result["diagnosis"]["evidence"]
+
+    assert any("request_concurrency_limit" in item for item in evidence)
+    assert any("version 2" in item for item in evidence)
+    assert any("Version 1" in item for item in evidence)
+
 
 
 def test_prompt_guides_efficient_service_and_dependency_tool_selection():

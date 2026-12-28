@@ -83,16 +83,20 @@ def test_holdout_causes_have_no_runbook_guidance():
 
 
 def test_advisory_risk_is_normalised_and_never_authoritative():
-    result, _ = run([proposal(risk="LOW", target="postgres")])  # postgres restart is high in policy
+    result, _ = run([proposal(risk="LOW", target="postgres")])
     assert result["ok"]
-    assert result["proposal"]["advisory_risk"] == "low"  # advisory only; the policy table decides
+    assert result["proposal"]["advisory_risk"] == "low"
 
 
 def test_alert_context_is_optional_but_used_when_given():
     alert = {
-        "incident_id": str(uuid.uuid4()), "service": "payment-worker", "alert_type": "SERVICE_DOWN",
-        "severity": "high", "description": "Payment worker is not running",
-        "observed_measurements": {}, "timestamp": "2026-12-20T10:00:00+00:00",
+        "incident_id": str(uuid.uuid4()),
+        "service": "payment-worker",
+        "alert_type": "SERVICE_DOWN",
+        "severity": "high",
+        "description": "Payment worker is not running",
+        "observed_measurements": {},
+        "timestamp": "2026-12-20T10:00:00+00:00",
     }
     _, llm = run([proposal()], alert=alert)
     assert "SERVICE_DOWN on payment-worker" in llm.calls[0]["messages"][0]["content"]
@@ -154,12 +158,12 @@ def test_valid_config_update_is_accepted():
 @pytest.mark.parametrize(
     "bad_parameters",
     [
-        {"key": "pool_size", "version": "2"},          # version must be an integer
-        {"key": "pool_size", "version": True},         # a bool is not a version
-        {"key": "pool_size", "version": 0},            # versions start at 1
-        {"key": "pool_size", "version": 2, "x": 1},    # no extra keys
-        {"key": "", "version": 2},                     # key must be a real string
-        {"version": 2},                                # key is required
+        {"key": "pool_size", "version": "2"},
+        {"key": "pool_size", "version": True},
+        {"key": "pool_size", "version": 0},
+        {"key": "pool_size", "version": 2, "x": 1},
+        {"key": "", "version": 2},
+        {"version": 2},
     ],
 )
 def test_invalid_config_parameters_are_sent_back(bad_parameters):
@@ -185,7 +189,12 @@ def test_output_that_stays_invalid_returns_controlled_error():
 
 
 def test_missing_fields_are_sent_back():
-    incomplete = {"action": "restart_container", "target": "payment-worker", "parameters": {}, "reason": "stopped"}
+    incomplete = {
+        "action": "restart_container",
+        "target": "payment-worker",
+        "parameters": {},
+        "reason": "stopped",
+    }
     result, llm = run([incomplete, proposal()])
     assert result["ok"]
     assert "advisory_risk" in llm.calls[1]["messages"][-1]["content"]
@@ -199,7 +208,11 @@ def test_previous_failed_or_rejected_actions_are_not_repeated():
         {"action": "rollback_deployment", "target": "payment-worker", "parameters": {}, "outcome": "REJECTED"},
     ]
     result, llm = run(
-        [proposal(), proposal("rollback_deployment", "payment-worker", risk="high"), proposal("restart_container", "redis")],
+        [
+            proposal(),
+            proposal("rollback_deployment", "payment-worker", risk="high"),
+            proposal("restart_container", "redis"),
+        ],
         history=history,
     )
     assert result["proposal"]["target"] == "redis"
@@ -209,18 +222,29 @@ def test_previous_failed_or_rejected_actions_are_not_repeated():
 
 
 def test_parameter_order_does_not_hide_a_repeat():
-    history = [{"action": "update_approved_config", "target": "banking-api",
-                "parameters": {"version": 2, "key": "pool_size"}, "outcome": "FAILED"}]
+    history = [
+        {
+            "action": "update_approved_config",
+            "target": "banking-api",
+            "parameters": {"version": 2, "key": "pool_size"},
+            "outcome": "FAILED",
+        }
+    ]
     diagnosis = config_diagnosis()
-    repeat = proposal("update_approved_config", "banking-api", {"key": "pool_size", "version": 2}, risk="high")
-    different = proposal("update_approved_config", "banking-api", {"key": "pool_size", "version": 1}, risk="high")
+    repeat = config_proposal({"key": "pool_size", "version": 2})
+    different = config_proposal({"key": "pool_size", "version": 1})
     result, _ = run([repeat, different], diagnosis, history)
     assert result["proposal"]["parameters"] == {"key": "pool_size", "version": 1}
 
 
 def test_no_safe_alternative_is_reported_so_the_supervisor_can_escalate():
-    history = [{"action": "restart_container", "target": "payment-worker", "parameters": {}, "outcome": "FAILED"}]
-    result, _ = run([{"no_safe_alternative": True, "reason": "Only a restart is allowed and it already failed"}], history=history)
+    history = [
+        {"action": "restart_container", "target": "payment-worker", "parameters": {}, "outcome": "FAILED"}
+    ]
+    result, _ = run(
+        [{"no_safe_alternative": True, "reason": "Only a restart is allowed and it already failed"}],
+        history=history,
+    )
     assert result["ok"] is False
     assert result["error_code"] == "NO_SAFE_ALTERNATIVE"
     assert "already failed" in result["message"]
@@ -236,8 +260,12 @@ def test_llm_failure_is_a_controlled_error():
 def test_proposals_are_logged_for_the_incident_report():
     diagnosis = make_diagnosis()
     alert = {
-        "incident_id": diagnosis["incident_id"], "service": "payment-worker", "alert_type": "SERVICE_DOWN",
-        "severity": "high", "description": "Payment worker is not running", "observed_measurements": {},
+        "incident_id": diagnosis["incident_id"],
+        "service": "payment-worker",
+        "alert_type": "SERVICE_DOWN",
+        "severity": "high",
+        "description": "Payment worker is not running",
+        "observed_measurements": {},
         "timestamp": "2026-12-20T10:00:00+00:00",
     }
     assert save_incident(alert) is None
@@ -251,8 +279,12 @@ def test_proposals_are_logged_for_the_incident_report():
 def test_errors_are_logged_too_and_no_key_is_controlled(monkeypatch):
     diagnosis = make_diagnosis()
     save_incident({
-        "incident_id": diagnosis["incident_id"], "service": "payment-worker", "alert_type": "SERVICE_DOWN",
-        "severity": "high", "description": "d", "observed_measurements": {},
+        "incident_id": diagnosis["incident_id"],
+        "service": "payment-worker",
+        "alert_type": "SERVICE_DOWN",
+        "severity": "high",
+        "description": "d",
+        "observed_measurements": {},
         "timestamp": "2026-12-20T10:00:00+00:00",
     })
     propose_fix(diagnosis, llm=FakeLLMClient([{"no_safe_alternative": True, "reason": "none"}]))
@@ -274,8 +306,10 @@ def test_the_remediator_never_touches_diagnostic_tools_or_the_executor():
 # ---------------------------------------------------------------- config version must come from the evidence
 
 def test_a_configuration_value_is_not_accepted_as_a_version_number():
-    # A configuration value must never be accepted as a version number.
-    evidence = ["db_pool_size: active version 3 = 1; version 2 = 20; version 1 = 20", "pool exhausted"]
+    evidence = [
+        "db_pool_size: active version 3 = 1; version 2 = 20; version 1 = 20",
+        "pool exhausted",
+    ]
     wrong = config_proposal({"key": "db_pool_size", "version": 20})
     right = config_proposal({"key": "db_pool_size", "version": 2})
     result, llm = run([wrong, right], config_diagnosis(evidence))
@@ -288,7 +322,10 @@ def test_a_configuration_value_is_not_accepted_as_a_version_number():
 def test_a_value_mentioned_without_the_word_version_does_not_count():
     evidence = ["db_pool_size is set to 1, down from 20", "connection pool exhausted"]
     result, llm = run(
-        [config_proposal({"key": "db_pool_size", "version": 20}), {"no_safe_alternative": True, "reason": "No version stated"}],
+        [
+            config_proposal({"key": "db_pool_size", "version": 20}),
+            {"no_safe_alternative": True, "reason": "No version stated"},
+        ],
         config_diagnosis(evidence),
     )
     assert result["error_code"] == "NO_SAFE_ALTERNATIVE"
@@ -297,7 +334,10 @@ def test_a_value_mentioned_without_the_word_version_does_not_count():
 
 def test_a_key_that_is_not_in_the_evidence_is_refused():
     result, llm = run(
-        [config_proposal({"key": "log_level", "version": 2}), config_proposal({"key": "pool_size", "version": 2})],
+        [
+            config_proposal({"key": "log_level", "version": 2}),
+            config_proposal({"key": "pool_size", "version": 2}),
+        ],
         config_diagnosis(),
     )
     assert result["proposal"]["parameters"]["key"] == "pool_size"
@@ -320,3 +360,59 @@ def test_versions_stated(evidence_text, expected):
     from agents.remediator import versions_stated
 
     assert versions_stated(evidence_text) == expected
+
+
+def test_configuration_version_must_belong_to_the_requested_key():
+    evidence = [
+        "request_concurrency_limit: active version 2 = 1",
+        "max_connection_pool: active version 3 = 20",
+    ]
+
+    wrong_version = config_proposal({
+        "key": "request_concurrency_limit",
+        "version": 3,
+    })
+    correct_version = config_proposal({
+        "key": "request_concurrency_limit",
+        "version": 2,
+    })
+
+    result, llm = run(
+        [wrong_version, correct_version],
+        config_diagnosis(evidence),
+    )
+
+    assert result["ok"]
+    assert result["proposal"]["parameters"] == {
+        "key": "request_concurrency_limit",
+        "version": 2,
+    }
+    assert "not stated for configuration key" in llm.calls[1]["messages"][-1]["content"]
+
+
+def test_configuration_version_must_be_associated_with_the_correct_key():
+    evidence = [
+        "request_concurrency_limit is active at version 2 with value 1.",
+        "max_connection_pool is active at version 3 with value 20.",
+    ]
+
+    wrong = config_proposal({
+        "key": "request_concurrency_limit",
+        "version": 3,
+    })
+    correct = config_proposal({
+        "key": "request_concurrency_limit",
+        "version": 2,
+    })
+
+    result, llm = run(
+        [wrong, correct],
+        config_diagnosis(evidence),
+    )
+
+    assert result["ok"]
+    assert result["proposal"]["parameters"] == {
+        "key": "request_concurrency_limit",
+        "version": 2,
+    }
+    assert "not stated for configuration key" in llm.calls[1]["messages"][-1]["content"]
